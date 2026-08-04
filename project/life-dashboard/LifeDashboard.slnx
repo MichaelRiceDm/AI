@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/plugins/">
+    <Project Path="plugins/HelloPlugin/HelloPlugin.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/LifeDashboard.Abstractions/LifeDashboard.Abstractions.csproj" />
+    <Project Path="src/LifeDashboard.Host/LifeDashboard.Host.csproj" />
+  </Folder>
+</Solution>

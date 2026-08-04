@@ -1,0 +1,9 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "summary": "插件引擎验证示例",
+  "entry": "HelloPlugin.dll",
+  "dataScope": "hello:*",
+  "platforms": {}
+}
