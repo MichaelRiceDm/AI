@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>复古报纸 · 我的房间</title>
+<style>
+  :root{--bg:#f2e9d0;--ink:#2b2620;--line:#8a8172}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--ink);font-family:Georgia,"Songti SC","SimSun",serif;min-height:100vh;background-image:radial-gradient(rgba(120,105,70,.08) 1px,transparent 1px);background-size:5px 5px}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:34px 26px 60px}
+
+  /* 唤醒：报纸展开 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .7s,visibility .7s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-paper{background:rgba(255,253,245,.6);border:1.5px solid var(--line);padding:30px 42px;text-align:center;box-shadow:0 4px 26px rgba(80,65,35,.14);animation:unfold .8s ease both}
+  @keyframes unfold{from{opacity:0;transform:scaleY(.4);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
+  .wake-paper .k{font-size:11px;letter-spacing:4px;color:#6e6552;text-transform:uppercase}
+  .wake-paper h1{font-size:42px;font-weight:900;letter-spacing:4px;font-family:"Times New Roman",Georgia,serif;margin-top:6px}
+  .wake-paper .orn{letter-spacing:12px;color:var(--line);font-size:12px;margin-top:4px}
+  #wakeBtn{margin-top:28px;background:none;border:1.5px solid var(--ink);font-family:Georgia,serif;font-size:13px;letter-spacing:3px;padding:11px 36px;cursor:pointer}
+  #wakeBtn:hover{background:var(--ink);color:var(--bg)}
+
+  .datebar{display:flex;justify-content:space-between;font-size:11.5px;letter-spacing:1px;text-transform:uppercase;border-top:2px solid var(--ink);border-bottom:1px solid var(--ink);padding:7px 0;margin-bottom:8px}
+  .masthead{text-align:center;padding:10px 0 8px}
+  .masthead h1{font-size:50px;font-weight:900;letter-spacing:4px;font-family:"Times New Roman",Georgia,serif}
+  .masthead .orn{letter-spacing:10px;color:var(--line);font-size:12px;margin-top:4px}
+  .headline{border-bottom:3px double var(--ink);text-align:center;padding:14px 0;margin-bottom:20px}
+  .headline h2{font-size:26px;font-weight:900;line-height:1.4}
+  .headline .credit{margin-top:8px;font-size:10.5px;letter-spacing:2px;color:var(--line);text-transform:uppercase}
+  .resident{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:26px;flex-wrap:wrap;gap:8px}
+  .resident .w-temp{font-size:22px;font-weight:900}
+  .resident .r-text{font-style:italic;color:#4d4535}
+  .resident .r-text b{font-style:normal}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:20px;column-gap:28px}
+  .tile{position:relative;break-inside:avoid;border-top:1px solid var(--line);padding-top:12px;cursor:pointer}
+  .tile:hover h3{text-decoration:underline}
+  .tile .ic{width:34px;height:34px;margin-bottom:8px}
+  .tile h3{font-size:14px;font-weight:700;line-height:1.5}
+  .tile .t-desc{margin-top:6px;font-size:11px;color:#4d4535;line-height:1.6}
+  .tile.no-sum .t-desc{display:none}
+  .tile .dateline{font-size:9.5px;text-transform:uppercase;letter-spacing:1px;color:var(--line);margin-top:7px;border-top:1px dotted var(--line);padding-top:5px}
+  .sum-toggle{position:absolute;top:10px;right:2px;background:none;border:1px solid var(--line);color:#6e6552;font-size:9.5px;padding:2px 6px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .4s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid var(--ink);padding-bottom:10px}
+  .page-head h2{font-size:22px;font-weight:900}
+  .back{background:none;border:1px solid var(--ink);font-family:Georgia,serif;font-size:12px;padding:8px 18px;cursor:pointer}
+  .back:hover{background:var(--ink);color:var(--bg)}
+  .amount{font-size:38px;font-weight:900}
+  .amount small{font-size:12px;color:#6e6552;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+  .row:last-child{border-bottom:none}
+  .row b{font-variant-numeric:tabular-nums}
+  .section-title{font-size:11px;letter-spacing:3px;color:#6e6552;text-transform:uppercase;margin-bottom:10px}
+  .note{margin-top:14px;font-size:12px;color:#4d4535;font-style:italic}
+  footer{margin-top:40px;text-align:center;font-size:10.5px;letter-spacing:2px;color:#6e6552;text-transform:uppercase}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="wake">
+    <div class="wake-paper">
+      <div class="k">今日要闻 · 2026.08.04</div>
+      <h1>MY ROOM</h1>
+      <div class="orn">◆ ◆ ◆ 生活日报 ◆ ◆ ◆</div>
+      <br><button id="wakeBtn">阅 报</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <div class="datebar"><span>第 12 期</span><span id="dl"></span><span>生活日报</span></div>
+    <div class="masthead"><h1>MY ROOM</h1><div class="orn">◆ 生活日报 ◆</div></div>
+    <div class="headline"><h2 id="g">你好</h2><div class="credit">本报编辑部 · 今日天气 26° 多云</div></div>
+    <section class="plugins" id="tiles"></section>
+    <footer>复古报纸 · 主题 10 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="section-title">本月支出</div>
+    <div class="amount">¥2,340<small>↓8%</small></div>
+    <div class="row"><span>餐饮</span><b>¥823</b></div>
+    <div class="row"><span>交通</span><b>¥310</b></div>
+    <div class="row"><span>娱乐</span><b>¥486</b></div>
+    <div class="note">存钱罐又沉了一点。</div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"本月支出 ¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"本周训练 3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"本周 3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"连续 12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"原型 70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map((p,i)=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘</button><div class="ic"><img class="ico" src="${p.i}"></div><h3>${p.n}</h3><div class="t-desc">${p.d}</div><div class="dateline">${["今日头条","生活版","副刊","专栏","文化版"][i%5]} · 8/4</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .7s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好");document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

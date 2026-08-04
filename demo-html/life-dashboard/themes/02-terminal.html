@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>深绿终端 · 我的房间</title>
+<style>
+  :root{--g:#00ff41;--gd:#008f26}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#020a03;color:var(--g);font-family:Consolas,"Courier New",monospace;min-height:100vh}
+  ::selection{background:var(--g);color:#020a03}
+  .scan{position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.5;background:repeating-linear-gradient(0deg,transparent 0 2px,rgba(0,255,65,.035) 2px 4px)}
+  .vin{position:fixed;inset:0;pointer-events:none;z-index:49;box-shadow:inset 0 0 180px rgba(0,0,0,.92)}
+  img.ico{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 6px rgba(0,255,65,.4))}
+  .wrap{max-width:900px;margin:0 auto;padding:26px 18px 50px}
+
+  /* 唤醒：boot 日志逐行 + login */
+  #wake{position:fixed;inset:0;z-index:100;background:#020a03;padding:10vh 8vw;transition:opacity .5s,visibility .5s;overflow:auto}
+  #wake.off{opacity:0;visibility:hidden}
+  #bootLog{font-size:13px;line-height:1.85;white-space:pre-wrap}
+  .dim{color:var(--gd)}
+  .ok{color:var(--g)}
+  #loginLine{display:none;margin-top:18px;font-size:14px}
+  .caret{display:inline-block;width:9px;height:17px;background:var(--g);animation:bl 1s steps(1) infinite}
+  @keyframes bl{50%{opacity:0}}
+  #wakeBtn{margin-top:16px;background:none;border:1px solid var(--g);color:var(--g);font-family:inherit;font-size:13px;padding:9px 22px;cursor:pointer;letter-spacing:1px}
+  #wakeBtn:hover{background:var(--g);color:#020a03}
+
+  header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:22px;flex-wrap:wrap;gap:10px}
+  .hello h1{font-size:26px;letter-spacing:1px}
+  .hello .sub{margin-top:5px;font-size:11.5px;color:var(--gd);letter-spacing:1px}
+  .resident{display:flex;align-items:center;gap:16px;margin-bottom:26px;border:1px solid var(--gd);background:rgba(0,20,8,.9);padding:14px 16px;font-size:12.5px}
+  .resident b{color:var(--g)}
+  .resident .w-temp{font-size:22px;font-weight:700}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:14px}
+  .tile{position:relative;border:1px solid var(--gd);background:rgba(0,20,8,.92);padding:18px 12px 14px;text-align:center;cursor:pointer;transition:all .15s}
+  .tile:hover{background:rgba(0,255,65,.08);border-color:var(--g)}
+  .tile .ic{width:40px;height:40px;margin:0 auto 9px}
+  .tile .t-name{font-size:14px}
+  .tile .t-name::before{content:"> ";color:var(--g)}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;color:var(--gd)}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:7px;right:7px;background:none;border:1px solid var(--gd);color:var(--gd);font-size:10px;padding:2px 6px;cursor:pointer;opacity:0;transition:opacity .15s;font-family:inherit}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .25s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .page-head h2{font-size:20px}
+  .back{background:none;border:1px solid var(--g);color:var(--g);font-family:inherit;font-size:12px;padding:8px 18px;cursor:pointer}
+  .back:hover{background:var(--g);color:#020a03}
+  .card{border:1px solid var(--gd);background:rgba(0,20,8,.92);padding:20px}
+  .amount{font-size:36px;font-weight:700}
+  .amount small{font-size:12px;color:var(--gd);margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px dashed rgba(0,143,38,.5);font-size:13px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;letter-spacing:2px;color:var(--gd);margin-bottom:9px}
+  .note{margin-top:13px;font-size:11.5px;color:var(--gd)}
+  footer{margin-top:38px;text-align:center;font-size:11px;color:var(--gd)}
+  footer a{color:var(--g);text-decoration:none}
+</style>
+</head>
+<body>
+<div class="scan"></div><div class="vin"></div>
+<div class="wrap">
+  <div id="wake">
+    <div id="bootLog"><span class="dim">$ </span>boot --room michael
+<span class="dim">[ OK ]</span> 挂载数据卷……完成
+<span class="dim">[ OK ]</span> 加载插件注册表……5 项
+<span class="dim">[ OK ]</span> 数据源网关……天气已连接
+<span class="dim">[ OK ]</span> 唤醒流程……就绪</div>
+    <div id="loginLine"><span class="dim">room@michael:~$ </span>login<span class="caret"></span></div>
+    <button id="wakeBtn">ENTER →</button>
+  </div>
+
+  <div id="app">
+    <header>
+      <div><h1 id="g">hello, michael</h1><div class="sub" id="dl"></div></div>
+    </header>
+    <section class="resident"><span style="font-size:20px">26°</span><span>上海·多云</span><span style="flex:1;text-align:right">记录第 <b>12</b> 天 · uptime stable</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>deep-green terminal · theme 02 &nbsp;|&nbsp; <a href="index.html">← back</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">ledger</h2><button class="back" onclick="goHome()">← return</button></div>
+    <div class="card">
+      <div class="section-title">// 本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note"># 存钱罐又沉了一点</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"ledger",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340 本月",s:false},{id:"fitness",n:"fitness",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5 本周",s:true},{id:"bar",n:"bar",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"garden",i:"../../../Asset/openmoji/seedling.svg",d:"12 days",s:true},{id:"game",n:"indie game",i:"../../../Asset/openmoji/videogame.svg",d:"prototype 70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">sum</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+// boot 动画：逐行显示，然后 login + 按钮
+const lines=["<span class='dim'>$ </span>boot --room michael","<span class='dim'>[ OK ]</span> 挂载数据卷……完成","<span class='dim'>[ OK ]</span> 加载插件注册表……5 项","<span class='dim'>[ OK ]</span> 数据源网关……天气已连接","<span class='dim'>[ OK ]</span> 唤醒流程……就绪"];
+const log=document.getElementById("bootLog");log.innerHTML="";
+let li=0;
+const iv=setInterval(()=>{if(li<lines.length){log.innerHTML+=lines[li++]+"\n";}else{clearInterval(iv);document.getElementById("loginLine").style.display="block";document.getElementById("wakeBtn").style.display="inline-block";}},260);
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .6s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"morning,":n.getHours()<18?"afternoon,":"evening,")+" michael";document.getElementById("dl").textContent=(n.getMonth()+1)+"-"+n.getDate();
+render();
+</script>
+</body>
+</html>

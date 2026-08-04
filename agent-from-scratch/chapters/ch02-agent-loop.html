@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch02 最小 Agent Loop · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch02-agent-loop" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">基础篇 · ch02 · miniharness v0.1</p>
+          <h1>最小 Agent Loop</h1>
+          <p class="chapter-meta">本章产出：agent.ts（agent loop）+ tools.ts（3 个基础工具）＝ miniharness v0.1（快照 code/ch02-v0.1）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于第 01 章</p>
+          <p>本章快照原封不动地沿用<a href="ch01-model-api.html">第 01 章《与模型对话》</a>的产物 <code>src/llm.ts</code>——多模型适配层的来龙去脉在那一章有完整拆解。直接从本章上手也没问题：你只需要会<em>使用</em>它暴露的 <code>LLMProvider</code> 接口；本章用到的类型都会在第 2 节给出速览（集中在 2.6 节「llm.ts 接口速览」），完整定义见快照 <code>src/llm.ts</code>。</p>
+        </div>
+
+        <p>这一章，miniharness 从「能对话」变成「会干活」。第 01 章我们打通了与模型的通道——多模型适配层 <code>src/llm.ts</code>，并手动扮演过一次 Harness：把模型的 tool_use 请求抄下来、自己动手执行、再把结果贴回去发过去。那种繁琐是刻意安排的——体验过「人肉 Harness」，你才会由衷地想把它自动化。本章要写的，就是把这个人肉流程变成代码的那个循环：<strong>agent loop</strong>。它不到一百行，却是全书核心中的核心——课程后面的每一章，都是往这个循环上加能力。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：亲手写出最小 agent loop，让 Agent 第一次<em>自主</em>完成一个多步任务。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch02-v0.1</code>：向 Agent 提问一个关于真实项目的问题——「这个项目的入口在哪？启动后做了什么？」——它能<strong>自主连续调用工具</strong>（列目录、读文件、必要时跑命令），全程无需你干预，最后给出正确答案；</li>
+          <li>能口述 agent loop 的完整时序：输入入历史 → 全量发送 → 模型提议 → Harness 执行 → 结果回填 → 再决策 → <code>end_turn</code> 收工；</li>
+          <li>能说清本章的三个关键认知：模型没有记忆、模型只提议、tool_use 与 tool_result 必须按 id 配对。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 一轮循环的完整时序</h3>
+        <p>先给术语一个定义：<strong>agent loop（Agent 循环）</strong>是 Harness 里「请求模型 → 执行工具 → 回填结果 → 再请求」的那个循环。它是聊天应用与 Agent 的分水岭——聊天应用把模型的回复直接丢给用户就结束了；Agent 检查回复里有没有 tool_use，有就执行、回填、让模型接着想，直到模型说「我说完了」。整个流程如下图：</p>
+        <svg viewBox="0 0 880 400" role="img" aria-label="Agent loop 时序图：用户输入推入 messages 数组，全量发送给 Model；模型提议 tool_use 时由 Harness 执行工具，tool_result 以 user 角色回填历史后进入下一轮；直到 stopReason 为 end_turn，把最终回答返回给用户">
+          <!-- 出口：Model -> 用户（end_turn） -->
+          <polyline class="diagram-line" points="695,60 695,22 80,22 80,70" fill="none"/>
+          <polyline class="diagram-line" points="75,62 80,70 85,62" fill="none"/>
+          <text class="diagram-text-dim" x="388" y="14" text-anchor="middle" font-size="11">stopReason = end_turn：把最终回答返回给用户，循环结束</text>
+          <!-- 用户 -->
+          <rect class="diagram-box" x="20" y="70" width="120" height="60" rx="10"/>
+          <text class="diagram-text" x="80" y="106" text-anchor="middle" font-size="14">用户</text>
+          <!-- 用户 -> messages -->
+          <line class="diagram-line" x1="140" y1="100" x2="240" y2="100"/>
+          <polyline class="diagram-line" points="232,95 240,100 232,105" fill="none"/>
+          <text class="diagram-text-dim" x="190" y="88" text-anchor="middle" font-size="11">① 输入入历史</text>
+          <!-- messages 数组 -->
+          <rect class="diagram-box-accent" x="240" y="60" width="210" height="80" rx="10"/>
+          <text class="diagram-text" x="345" y="95" text-anchor="middle" font-size="14">messages 数组</text>
+          <text class="diagram-text-dim" x="345" y="118" text-anchor="middle" font-size="11">全部记忆 · 只增不减</text>
+          <!-- messages -> Model -->
+          <line class="diagram-line" x1="450" y1="100" x2="600" y2="100"/>
+          <polyline class="diagram-line" points="592,95 600,100 592,105" fill="none"/>
+          <text class="diagram-text-dim" x="525" y="88" text-anchor="middle" font-size="11">② 全量发送</text>
+          <text class="diagram-text-dim" x="525" y="118" text-anchor="middle" font-size="11">＋工具定义</text>
+          <!-- Model -->
+          <rect class="diagram-box" x="600" y="60" width="190" height="80" rx="10"/>
+          <text class="diagram-text" x="695" y="95" text-anchor="middle" font-size="14">Model</text>
+          <text class="diagram-text-dim" x="695" y="118" text-anchor="middle" font-size="11">直接回答？还是调工具？</text>
+          <!-- Model -> Harness -->
+          <line class="diagram-line" x1="695" y1="140" x2="695" y2="280"/>
+          <polyline class="diagram-line" points="690,272 695,280 700,272" fill="none"/>
+          <text class="diagram-text-dim" x="683" y="200" text-anchor="end" font-size="11">③ stopReason = tool_use</text>
+          <text class="diagram-text-dim" x="683" y="218" text-anchor="end" font-size="11">（assistant 回复已原样入历史）</text>
+          <!-- Harness -->
+          <rect class="diagram-box-accent" x="600" y="280" width="190" height="80" rx="10"/>
+          <text class="diagram-text" x="695" y="315" text-anchor="middle" font-size="14">Harness</text>
+          <text class="diagram-text-dim" x="695" y="338" text-anchor="middle" font-size="11">runTool 真正执行</text>
+          <!-- Harness -> tool_result -->
+          <line class="diagram-line" x1="600" y1="320" x2="450" y2="320"/>
+          <polyline class="diagram-line" points="458,315 450,320 458,325" fill="none"/>
+          <text class="diagram-text-dim" x="525" y="308" text-anchor="middle" font-size="11">④ 执行工具</text>
+          <!-- tool_result -->
+          <rect class="diagram-box" x="240" y="280" width="210" height="80" rx="10"/>
+          <text class="diagram-text" x="345" y="315" text-anchor="middle" font-size="14">tool_result</text>
+          <text class="diagram-text-dim" x="345" y="338" text-anchor="middle" font-size="11">按 id 配对 · user 角色</text>
+          <!-- tool_result -> messages -->
+          <line class="diagram-line" x1="345" y1="280" x2="345" y2="140"/>
+          <polyline class="diagram-line" points="340,148 345,140 350,148" fill="none"/>
+          <text class="diagram-text-dim" x="357" y="214" text-anchor="start" font-size="11">⑤ 回填历史，回到 ②</text>
+        </svg>
+        <p>把图翻译成文字，一轮任务是这样流动的：</p>
+        <ol>
+          <li><strong>① 输入入历史</strong>：用户输入包成 user 消息，推入 messages 数组；</li>
+          <li><strong>② 全量发送</strong>：Harness 把<em>完整的</em> messages 数组，连同工具定义清单，发给模型；</li>
+          <li><strong>③ 模型决策</strong>：模型的回复原样推入历史。若回复里没有 tool_use（stopReason 为 <code>end_turn</code>），把文本返回给用户，收工；</li>
+          <li><strong>④ Harness 执行</strong>：若回复里有 tool_use，Harness 逐个执行工具——这是整个流程中唯一「触碰真实世界」的一步；</li>
+          <li><strong>⑤ 结果回填</strong>：每个执行结果包成 tool_result 块（按 id 与 tool_use 配对），以 user 角色推入历史，回到第 ② 步，让模型基于新信息再决策。</li>
+        </ol>
+        <p>就这么多。「Agent 的全部魔法」在工程上就是这个循环——决策全部来自模型，循环本身没有任何智能，它只负责忠实地执行与传话。下面三个小节是理解这个循环必须扳正的三个认知，每一个都对应新手真实会犯的错。</p>
+
+        <h3>2.2 认知一：模型没有记忆</h3>
+        <p>LLM API 是<strong>无状态（stateless）</strong>服务：服务端不保存你们「聊到哪了」，每一次请求都是一次全新的、独立的推理。你感受到的「连续对话」，是 Harness 一手营造的幻觉——它把之前的每一条消息都存在本地的 messages 数组里，<strong>每一轮都把整个数组全量发过去</strong>。快照里 <code>Agent</code> 类的第一个字段说的就是这件事：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 对话历史（messages 数组）就是 Agent 的全部记忆。
+   *  跨会话记忆见第 04 章，上下文压缩见第 05 章——它们都建立在这个数组之上 */
+  private messages: ChatMessage[] = [];</code></pre>
+        </figure>
+        <p>两个直接推论：其一，这个数组<strong>只增不减</strong>——用户输入、模型回复、工具结果，统统追加进去，谁也不能删（删了模型就「失忆」了）；其二，请求的 token 量随轮数持续上涨——第 10 轮发送的内容包含前 9 轮的全部历史。这既是费用问题也是容量问题（上下文窗口有限——「上下文窗口」在第 00 章 2.1 节有定义），系统化的解法要等第 05 章的上下文工程；本章先让你在练习 2-3 里亲眼观察这条上涨曲线。</p>
+
+        <h3>2.3 认知二：模型只提议，执行永远在 Harness</h3>
+        <p>第 00 章已经建立过这个认知，这里放到协议层再看一眼。模型想用工具时，并不执行任何东西，只是在回复里输出一个结构化的「提议」——tool_use 内容块。它在我们内部类型系统（Anthropic Messages API 语义）中长这样：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 模型发起的工具调用。id 用于稍后与执行结果配对 */
+export interface ToolUseBlock {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input: Record&lt;string, unknown&gt;;
+}</code></pre>
+        </figure>
+        <p><code>name</code> 是想调用的工具名，<code>input</code> 是入参对象。留意那个 <code>id</code>——模型可能在一条回复里同时提议多个工具调用，稍后回填结果时，全靠 id 分清「哪个结果对应哪次调用」。这就是第三个认知。</p>
+
+        <h3>2.4 认知三：tool_use 与 tool_result 必须按 id 配对</h3>
+        <p>Harness 执行完工具，把结果包成 tool_result 块发回去：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 工具执行结果：以 user 角色回填，tool_use_id 必须与对应 tool_use 的 id 一致。
+ *  协议另提供 is_error 字段用于标记失败的调用；本课程约定工具错误以普通字符串正文
+ *  返回（模型同样能读懂错误文本并自我纠正），故暂不使用该字段 */
+export interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  content: string;
+  is_error?: boolean;
+}</code></pre>
+        </figure>
+        <p>两条协议规则，API 会严格校验，违反直接报 HTTP 400：</p>
+        <ul>
+          <li><strong>id 一一配对</strong>：上一条 assistant 消息里的<em>每一个</em> tool_use，都必须在<em>紧随其后</em>的 user 消息中有一个 <code>tool_use_id</code> 与之相同的 tool_result——不能漏、不能错、不能隔轮补交；</li>
+          <li><strong>以 user 角色回填</strong>：协议里没有「tool」角色，工具结果被视为「环境的输入」，与用户消息同侧。这个设计乍看别扭，细想很自然——对模型来说，工具输出和用户发言一样，都是「外部世界递进来的信息」。</li>
+        </ul>
+
+        <h3>2.5 stopReason：循环的红绿灯</h3>
+        <p>循环每一轮都要回答同一个问题：继续，还是收工？判断依据就是模型回复里的停止原因。适配层把各家模型的停止原因统一映射成四个值：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 模型停止生成的原因。"tool_use" 意味着：轮到 Harness 执行工具了 */
+export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "other";</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>stopReason</th><th>模型在表达什么</th><th>循环该做什么</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>"end_turn"</code></td><td>「我说完了」</td><td>取出文本，返回给用户，循环结束</td></tr>
+              <tr><td><code>"tool_use"</code></td><td>「我想调工具，等你结果」</td><td>执行工具 → 回填 tool_result → 进入下一轮</td></tr>
+              <tr><td><code>"max_tokens"</code></td><td>「话没说完，被输出上限掐断了」</td><td>提醒用户回答不完整，别当成完整结论</td></tr>
+              <tr><td><code>"other"</code></td><td>其他未建模的停止原因</td><td>教学阶段按「文本已给出」处理即可</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>这个映射本身就是适配层的价值：Anthropic 的 <code>stop_sequence</code> 被归入 <code>end_turn</code>；OpenAI 兼容端点的 <code>finish_reason</code>（<code>stop</code> / <code>tool_calls</code> / <code>length</code>）由 <code>llm.ts</code> 换算——甚至有个别端点返回了 tool_calls 却把 finish_reason 标成 <code>"stop"</code>，适配层以实际内容为准做了纠正。Agent 这一层完全不用操心这些差异，这正是「Model 可替换」的含义。</p>
+
+        <h3>2.6 llm.ts 接口速览</h3>
+        <p>前面几节已经现场讲清了 <code>ToolUseBlock</code>、<code>ToolResultBlock</code> 与 <code>StopReason</code>；第 4 节的代码还会用到 <code>src/llm.ts</code> 里的另外四个形状——内容块联合类型 <code>ContentBlock</code>、对话消息 <code>ChatMessage</code>、模型回复 <code>LLMResponse</code>、适配层接口 <code>LLMProvider</code>。这里一并给出速览（代码均逐字摘自快照 <code>src/llm.ts</code>），读第 4 节时可随时翻回对照。先补上内容块家族最普通的成员——文本块：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 普通文本块 */
+export interface TextBlock { type: "text"; text: string }</code></pre>
+        </figure>
+        <p>把它与 2.3、2.4 节的两种块并在一起，就得到「内容块」的联合类型 <code>ContentBlock</code>；再由内容块构成对话消息 <code>ChatMessage</code>：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+
+/** 对话消息。没有 system 角色——Anthropic 把 system 提升为请求顶层参数 */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string | ContentBlock[];
+}</code></pre>
+        </figure>
+        <p>重点看 <code>content: string | ContentBlock[]</code> 的<strong>双形态</strong>设计：发纯文本时直接给字符串，需要携带结构化块时给块数组（字符串在语义上等价于「只有一个文本块」的简写，但只有块数组装得下 tool_use / tool_result）。这两种形态在第 4 节各有一个对应的用法——4.3 节把用户输入推入历史，用的是字符串形态；4.5 节把工具结果回填历史，用的是块数组形态（模型回复原样入历史时的 <code>res.content</code> 同样是块数组）。另外留意注释里那句：角色只有 <code>user</code> 与 <code>assistant</code>，没有 system 角色——system prompt 是请求的顶层参数，稍后的 <code>ChatRequest</code> 里能看到它的位置。</p>
+        <p>模型的每次回复，被适配层统一包装成 <code>LLMResponse</code>：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface LLMResponse { content: ContentBlock[]; stopReason: StopReason }</code></pre>
+        </figure>
+        <p><code>content</code> 是内容块数组（文本块与 tool_use 块都在里面），<code>stopReason</code> 就是 2.5 节的四值停止原因。快照里它只有这两个字段；练习 2-3 会带你给它补上第三个——可选的 <code>usage</code> 字段（本轮 token 用量统计），用来亲眼观察「上下文只增不减」。最后是全章反复出现的 <code>LLMProvider</code>：它唯一的方法 <code>chat()</code> 收一个 <code>ChatRequest</code>（system prompt、完整消息数组、工具定义清单、可选的输出上限），异步返回 <code>LLMResponse</code>：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface ChatRequest {
+  system?: string;
+  messages: ChatMessage[];
+  tools?: ToolDef[];
+  maxTokens?: number;
+}
+
+/** 多模型适配的关键抽象：Agent 只依赖这个接口，不关心背后是哪家模型 */
+export interface LLMProvider {
+  name: string;
+  model: string;
+  chat(req: ChatRequest): Promise&lt;LLMResponse&gt;;
+}</code></pre>
+        </figure>
+        <p>Agent 类只依赖这个接口，不关心背后是 Anthropic 还是某个 OpenAI 兼容端点——4.3 节里的 <code>this.provider.chat(...)</code> 就是对它的唯一调用点，也是 2.1 节时序图第 ② 步「全量发送」的代码落点。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么从这三个工具起步</h3>
+        <p>本章给 Agent 的三件「手」是 <code>read_file</code>、<code>list_files</code>、<code>run_command</code>。选它们不是随意的：「理解一个项目」这类任务的最小能力闭环，恰好是<strong>看结构</strong>（list_files）、<strong>看内容</strong>（read_file）、<strong>其余一切兜底</strong>（run_command——统计行数、查 git 状态、搜索文本，都可以先用一条命令顶上）。快照 <code>tools.ts</code> 的头注释把选型的取舍——包括一处必须诚实交代的风险——写得很清楚，原文照录：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts（头注释）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// tools.ts —— 工具系统（第 02 章新增）
+//
+// 工具是 Agent 的「手」。本章提供三个基础工具（read_file / list_files / run_command）。
+// 诚实地说：只有 read_file / list_files 是只读的；run_command 能执行任意 shell 命令，
+// 并不只读。我们刻意让它在第 06 章权限层就绪之前保持「裸奔」——亲身体会过模型
+// 直接操作真实机器的不安，才能理解权限确认层为什么必要（呼应 README 的安全提示）。
+// 至于专门的写文件、改文件工具，仍要等第 03 章的扩展机制之后再加：在没有确认机制
+// 之前，与其多开几个「写」的入口，不如先把风险收敛在 run_command 一处。
+//
+// 两条贯穿全课程的设计原则，在这里第一次出现：
+//   1. 工具结果永远是字符串，出错也返回字符串而不是抛异常——把错误信息交还给模型，
+//      它通常能读懂并自我纠正（换参数重试、换工具）。这是 Agent Loop 韧性的来源；
+//   2. 所有输出统一截断，防止一个大文件把上下文窗口撑爆（token 预算的系统化管理见第 05 章）。</code></pre>
+        </figure>
+        <p>重申注释里那句要紧话：<strong>「三个只读工具」是不准确的说法——run_command 并不只读</strong>。它能执行模型给出的任意命令，而本章没有任何确认机制。这是刻意的教学安排：第 06 章为它补上权限层时，你会因为亲历过这种不安而真正理解每一行权限代码的动机。</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">运行本章代码前，先读安全提示</p>
+          <p><code>run_command</code> 会在<strong>你的真实机器</strong>上执行模型给出的任意命令。请只在你信任的目录里运行本程序，不要让它处理来路不明的文件内容，也不要在生产机器上使用。<code>run_command</code> 的工具描述中已提示模型避免破坏性操作，但这只是「君子约定」，不是硬约束——硬约束是第 06 章的主题。</p>
+        </div>
+
+        <h3>3.2 为什么工具错误返回字符串，而不抛异常</h3>
+        <p>常规程序的直觉是：出错就抛异常，让调用方处理。但在 agent loop 里，「调用方」的上一层是模型——而模型恰恰是最擅长处理错误<em>文本</em>的那一方。把「文件不存在」「参数必须是非空字符串」这样的描述作为 tool_result 交回去，模型通常会读懂并自我纠正：换个路径重试、改用别的工具。这是 agent loop 韧性的来源。反过来，如果任由异常向上抛，一次 <code>ENOENT</code> 就会击穿整个循环，把「模型猜错一个文件名」这种小事变成整场任务的失败。</p>
+        <p>顺着这个思路还有一层进阶要求：<strong>好的错误信息是写给模型看的操作指引</strong>。第 4 节你会看到，<code>read_file</code> 拒绝读取过大文件时，不是只说「错误：文件过大」，而是附上「建议改用 run_command 查看片段，如 head、tail、grep / findstr 等命令」——直接告诉模型下一步怎么办。Claude Code 的做法与此一致：工具失败同样以结果文本喂回模型，让它自行调整策略。</p>
+
+        <h3>3.3 为什么要设 MAX_TURNS</h3>
+        <p>循环一旦写成 <code>while (true)</code>，就必须回答「万一停不下来怎么办」。模型偶尔会陷入无效循环：反复用相同参数调用同一个工具、在两个工具之间来回横跳。叠加上 2.2 节的推论——每轮全量发送、历史只增不减——失控的循环烧钱的速度是<em>双重增长</em>的：轮数在涨，单轮的 token 也在涨。<code>MAX_TURNS = 20</code> 就是保险丝：够完成绝大多数中小任务，又保证最坏情况下损失有界。触发上限时返回的也不是冷冰冰的报错，而是一句给用户的行动建议（换个问法、把任务拆小）。同族的保险丝还有两个，都在 <code>tools.ts</code>：run_command 的 30 秒超时（防一条命令卡死循环）、工具输出统一截断（防一个大文件撑爆上下文）。</p>
+
+        <h3>3.4 对照 Claude Code</h3>
+        <p>miniharness v0.1 的三个工具，在 Claude Code 里都能找到成熟形态的对应物：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.1</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>read_file</code></td><td>Read 工具</td><td>同样限制读取量防撑爆上下文；Read 还支持按行偏移、读图片与 PDF</td></tr>
+              <tr><td><code>list_files</code></td><td>Glob 工具（配合 Grep）</td><td>我们递归列全量目录；Glob 用模式匹配按需找文件，Grep 按内容搜——练习 2-1 会补一个 grep_files</td></tr>
+              <tr><td><code>run_command</code></td><td>Bash 工具</td><td>能力几乎一样，差别全在约束：Bash 受权限系统管辖，敏感命令要用户确认；我们的 run_command 完全裸奔</td></tr>
+              <tr><td>（没有）</td><td>权限系统（allowlist、逐条确认）</td><td>第 06 章的主题——到时你会以 hook 扩展的形式补上它</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>循环本身的设计也同源：Claude Code 的主循环同样是「模型提议 → Harness 执行 → 回填 → 再决策」，同样有轮数与预算类的保护。你在本章写下的不是玩具的简化逻辑，而是工业级 Agent 的同一副骨架，只是尚未穿上盔甲。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 01 章的 v0.0，本章快照的变化：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.0（ch01）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>src/agent.ts</code></td><td><strong>新增</strong></td><td>Agent 类：最小 agent loop（本章主角）</td></tr>
+              <tr><td><code>src/tools.ts</code></td><td><strong>新增</strong></td><td>read_file / list_files / run_command 三个工具 + 注册表</td></tr>
+              <tr><td><code>src/main.ts</code></td><td><strong>重写</strong></td><td>从「单次请求脚本」改写为 readline REPL 入口</td></tr>
+              <tr><td><code>src/llm.ts</code></td><td>沿用不动</td><td>第 01 章产物：多模型适配层（LLMProvider 接口）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>整个快照仍是 <code>src/</code> 平铺的四个文件、零运行时依赖、全部代码 500 余行；从 ch03 起会重组为 <code>kernel/ + extensions/</code> 结构。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">两点说明</p>
+          <p>其一，v0.0 快照（<code>code/ch01-v0.0</code>）已随第 01 章正文就绪，其中的 <code>src/llm.ts</code> 与本章快照中的完全一致；本章快照完整自包含，直接从本章开始学习也不受影响。其二，本章 <code>agent.ts</code> / <code>tools.ts</code> 整个文件都是新增，代码块里的绿色 <code>+</code> 行因此不表示「相对上一版的 diff」，而是标出每段里最值得盯住的关键行。</p>
+        </div>
+
+        <h3>4.2 agent.ts（一）：骨架——MAX_TURNS、messages 与构造函数</h3>
+        <figure class="code-block" data-lang="ts" data-add="5,10">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>import type { ChatMessage, ContentBlock, LLMProvider, TextBlock, ToolUseBlock } from "./llm.js";
+import { runTool, toolDefs } from "./tools.js";
+
+/** 单次 run 的最大循环轮数：防止模型陷入「不停调工具」的死循环，白白烧 API 费用 */
+const MAX_TURNS = 20;
+
+export class Agent {
+  /** 对话历史（messages 数组）就是 Agent 的全部记忆。
+   *  跨会话记忆见第 04 章，上下文压缩见第 05 章——它们都建立在这个数组之上 */
+  private messages: ChatMessage[] = [];
+
+  constructor(
+    private provider: LLMProvider,
+    private system: string,
+  ) {}</code></pre>
+        </figure>
+        <p>先解释 import 行里一个常见疑问：明明是 TS 项目，为什么写 <code>from "./llm.js"</code>？这是 TS 的 ES 模块规范——模块之间按<em>编译后</em>的文件名（<code>.js</code>）互相引用，<code>tsx</code> 运行时会自动把它解析到对应的 <code>.ts</code> 文件；目录里没有、也不需要 <code>llm.js</code>。</p>
+        <p>三处值得停留：</p>
+        <ul>
+          <li><code>MAX_TURNS</code>——3.3 节论证过的保险丝，放在文件最顶上，因为它是这个类最重要的安全参数；</li>
+          <li><code>messages</code>——Agent 的全部记忆（2.2 节），设为 <code>private</code>：历史只能通过循环的既定路径进出，不给外部乱改的机会；</li>
+          <li>构造函数只收两样东西：一个 <code>LLMProvider</code> 和一段 system prompt（系统提示词，向模型交代身份与行为约定的顶层指令，第 04 章专题研究）。Agent 类对「背后是哪家模型」一无所知，只认接口——「Model 可替换」再次落地。顺带一句 TS 语法：构造函数参数前的 <code>private</code> 是「参数属性」写法，声明参数的同时自动创建并赋值同名字段。</li>
+        </ul>
+
+        <h3>4.3 agent.ts（二）：请求模型与「原样入历史」</h3>
+        <figure class="code-block" data-lang="ts" data-add="3,5,8,22">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 处理一条用户输入，驱动循环直到模型给出最终文本回答 */
+  async run(userInput: string): Promise&lt;string&gt; {
+    this.messages.push({ role: "user", content: userInput });
+
+    for (let turn = 0; turn &lt; MAX_TURNS; turn++) {
+      const res = await this.provider.chat({
+        system: this.system,
+        messages: this.messages,
+        tools: toolDefs(),
+      });
+
+      // 防御：极端情况下（未建模的块被适配层全部过滤、或兼容端点返回空回复），
+      // content 会是空数组。空 content 的 assistant 消息一旦进入历史，主流端点在
+      // 下一次请求时会以 400 拒绝（消息正文不允许为空），整个会话从此无法继续。
+      // 这里选择「不推入历史、直接结束本轮」，把重试的选择权交回给用户。
+      if (res.content.length === 0) {
+        return "（模型本轮返回了空回复，已丢弃、未写入历史，请换个问法重试）";
+      }
+
+      // 模型的回复必须原样进入历史——尤其是 tool_use 块：
+      // 回填结果时 API 会校验每个 tool_use 的 id 都有对应的 tool_result
+      this.messages.push({ role: "assistant", content: res.content });</code></pre>
+        </figure>
+        <p>循环的上半场，藏着两条入历史的纪律和一处防御：</p>
+        <ul>
+          <li><strong>用户输入先入历史，再进循环</strong>——它自此成为每一轮全量发送的一部分。留意 <code>chat()</code> 的三个实参：system prompt、<em>完整的</em> <code>this.messages</code>、工具定义清单——2.1 节时序图的第 ② 步，逐字对应；</li>
+          <li><strong>空 content 防御</strong>——这是「历史只增不减」纪律的唯一例外，而例外恰恰证明规则：一条空的 assistant 消息一旦入了历史，后续每次请求都会被端点以 400 拒绝，会话就永久卡死了。宁可丢弃本轮，也不能污染历史；</li>
+          <li><strong>assistant 回复必须原样入历史</strong>——不能只存文本、丢掉 tool_use 块。API 回填校验（2.4 节）只是最直接的原因；更深层的原因是，模型下一轮需要「看到自己调过什么工具」才能连贯决策。忘掉这条纪律是新手第一大坑（第 7 节详述）。</li>
+        </ul>
+
+        <h3>4.4 agent.ts（三）：收工出口与 max_tokens 提示</h3>
+        <figure class="code-block" data-lang="ts" data-add="1,4,12">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>      const toolUses = res.content.filter((b): b is ToolUseBlock =&gt; b.type === "tool_use");
+
+      // 没有工具调用 = 模型认为信息已足够、任务完成，把文本块拼起来返回
+      if (toolUses.length === 0) {
+        const text = res.content
+          .filter((b): b is TextBlock =&gt; b.type === "text")
+          .map((b) =&gt; b.text)
+          .join("\n");
+        // 显式消费 stopReason：为 "max_tokens" 时，模型不是「说完了」，而是被输出
+        // 上限硬生生掐断。若不提示，用户会把半截回答当成完整结论——静默截断是
+        // Agent 最隐蔽的一类失败，宁可多一行提示，也不能让它悄悄溜过去。
+        if (res.stopReason === "max_tokens") {
+          return `${text}\n（回答因达到 max_tokens 上限被截断）`;
+        }
+        return text;
+      }</code></pre>
+        </figure>
+        <p>循环的退出判断用的是「回复里有没有 tool_use 块」——这与检查 <code>stopReason === "tool_use"</code> 语义等价，但以实际内容为准更稳（个别兼容端点的 stopReason 会标错，2.5 节提过）。一句 TS 语法：<code>(b): b is ToolUseBlock =&gt; ...</code> 是<strong>类型谓词</strong>写法，告诉编译器「过滤后的数组元素就是 ToolUseBlock 类型」，后续代码因此能安全访问 <code>b.id</code>、<code>b.name</code>。</p>
+        <p>真正的设计亮点在 <code>max_tokens</code> 分支。模型输出触顶被截断时，表面上一切正常——有文本、没工具调用、没报错——但那是半截话。静默截断是 Agent 最隐蔽的一类失败：不炸、不报错、只是悄悄给你一个不完整的结论。一行提示的成本，换用户不被误导，这笔账怎么算都划算。</p>
+
+        <h3>4.5 agent.ts（四）：执行工具、按 id 回填</h3>
+        <figure class="code-block" data-lang="ts" data-add="5,6,11">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>      // 逐个执行工具，结果通过 tool_use_id 与 tool_use 一一配对
+      const results: ContentBlock[] = [];
+      for (const tu of toolUses) {
+        printToolCall(tu);
+        const output = await runTool(tu.name, tu.input);
+        results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+      }
+
+      // 工具结果以 user 角色回填——协议如此设计：工具结果被视为「环境的输入」，
+      // 与用户消息同侧。随后进入下一轮循环，让模型基于结果再决策
+      this.messages.push({ role: "user", content: results });
+    }
+
+    return `已达到单次运行的最大轮数（${MAX_TURNS}），先停在这里。可以换个问法或把任务拆小后继续。`;</code></pre>
+        </figure>
+        <p>下半场是 2.1 节时序图的 ④⑤ 两步的直译：逐个执行 tool_use，每个结果都带上 <code>tool_use_id: tu.id</code>，全部结果攒进一个数组后，<strong>作为单条 user 消息一次性回填</strong>——这正好满足 2.4 节的两条协议规则：每个 tool_use 都有配对结果，且都在紧随其后的那条 user 消息里。随后 <code>for</code> 循环自然进入下一轮，模型带着新信息再决策。若 20 轮耗尽仍没等到 <code>end_turn</code>，返回的是给用户的行动建议而非报错。</p>
+        <p>循环里那行 <code>printToolCall(tu)</code> 是唯一的「界面」代码——把模型正在做什么打印成一行灰字，Agent 的行为对用户可见（第 5 节的演示里你会看到效果）：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 在终端打印一行灰色的工具调用提示：让「模型正在做什么」对用户可见。
+ *  \x1b[90m 是 ANSI 亮黑色（灰色），\x1b[0m 恢复默认色 */
+function printToolCall(tu: ToolUseBlock): void {
+  const args = JSON.stringify(tu.input);
+  const brief = args.length &gt; 120 ? `${args.slice(0, 120)}...` : args;
+  console.log(`\x1b[90m  ⚙ ${tu.name} ${brief}\x1b[0m`);
+}</code></pre>
+        </figure>
+
+        <h3>4.6 tools.ts（一）：Tool 接口与注册表</h3>
+        <p>一个工具是什么？给模型看的定义，加上给 Node 执行的实现，仅此而已：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 一个工具 = 给模型看的定义（def）+ 给 Node 执行的实现（run） */
+export interface Tool {
+  def: ToolDef;
+  run(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt;;
+}</code></pre>
+        </figure>
+        <p><code>def</code>（工具名、description、JSON Schema 入参）随每次请求发给模型——模型主要靠 description 决定何时调用，所以 description 是写给模型看的文案，值得像写接口文档一样认真。<code>run</code> 的返回类型定死为 <code>Promise&lt;string&gt;</code>：工具结果永远是字符串，这是 3.2 节那条原则在类型层面的落实。文件末尾的注册表把一切串起来：</p>
+        <figure class="code-block" data-lang="ts" data-add="18-22">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 注册表：Agent 通过下面两个函数使用全部工具 ----------
+// 第 03 章会把这个写死的数组升级为可扩展的注册机制（register API），
+// 但「定义列表 + 按名分发」的结构会一直保留。
+
+const tools: Tool[] = [readFileTool, listFilesTool, runCommandTool];
+
+/** 所有工具的定义，随每次请求发给模型 */
+export function toolDefs(): ToolDef[] {
+  return tools.map((t) =&gt; t.def);
+}
+
+/** 按名称执行工具。任何异常都转成字符串返回，让模型有机会自我纠正 */
+export async function runTool(name: string, input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const tool = tools.find((t) =&gt; t.def.name === name);
+  if (!tool) {
+    return `错误：未知工具 "${name}"（可用工具：${tools.map((t) =&gt; t.def.name).join("、")}）`;
+  }
+  try {
+    return await tool.run(input);
+  } catch (err) {
+    return `工具 ${name} 执行出错：${err instanceof Error ? err.message : String(err)}`;
+  }
+}</code></pre>
+        </figure>
+        <p><code>runTool</code> 是工具系统的总闸，也是「错误转字符串」原则的最后防线：连「模型报了一个不存在的工具名」（偶尔真会发生）都不抛异常，而是把可用工具清单告诉它，让它自己改；<code>try/catch</code> 则兜住所有工具实现漏掉的异常。经过这道闸，agent loop 可以放心假设：<em>执行工具永远不会炸</em>。</p>
+
+        <h3>4.7 tools.ts（二）：截断策略与 read_file</h3>
+        <p>先看四个「资源保险丝」常量和统一的截断函数：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 单个工具结果的输出上限（字符）。粗略估算 1 token ≈ 1~4 字符 */
+const MAX_RESULT_CHARS = 8_000;
+/** read_file 拒读阈值（字节）：超过就引导模型换策略，而不是硬塞进上下文 */
+const MAX_FILE_BYTES = 256 * 1024;
+/** list_files 返回条目上限 */
+const MAX_ENTRIES = 500;
+/** run_command 超时（毫秒）：防止模型跑出一个永不结束的命令卡死整个循环 */
+const COMMAND_TIMEOUT_MS = 30_000;
+/** 递归遍历时跳过的目录：体积巨大且几乎不含模型需要的信息 */
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", "__pycache__"]);
+
+function truncate(text: string): string {
+  if (text.length &lt;= MAX_RESULT_CHARS) return text;
+  return `${text.slice(0, MAX_RESULT_CHARS)}\n...[输出过长已截断，原始长度 ${text.length} 字符]`;
+}</code></pre>
+        </figure>
+        <p>留意 <code>truncate</code> 的尾巴：截断时告诉模型「原始长度多少字符」——又是「错误信息是操作指引」的思路，模型看到就知道该换更精确的手段（比如用命令看片段）而不是重试。三个工具里，<code>read_file</code> 最适合当「一个工具的完整长相」的范本：</p>
+        <figure class="code-block" data-lang="ts" data-add="18,28">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const readFileTool: Tool = {
+  def: {
+    name: "read_file",
+    description:
+      "读取指定路径的文本文件并返回内容，适合查看源代码、配置文件等。" +
+      "过大的文件会被拒绝并给出替代建议。",
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "文件路径（相对当前目录或绝对路径）" },
+      },
+      required: ["path"],
+    },
+  },
+  async run(input) {
+    const p = input.path;
+    // 入参校验失败同样返回字符串：模型看到错误描述后会自行修正参数
+    if (typeof p !== "string" || p === "") return "错误：path 参数必须是非空字符串";
+    const info = await stat(p);
+    if (info.isDirectory()) return `错误：${p} 是目录，请改用 list_files`;
+    if (info.size &gt; MAX_FILE_BYTES) {
+      // 拒读时给出「下一步怎么办」：好的错误信息是写给模型看的操作指引
+      return (
+        `错误：文件过大（${info.size} 字节，上限 ${MAX_FILE_BYTES} 字节），拒绝整体读取。` +
+        `建议改用 run_command 查看片段，如 head、tail、grep / findstr 等命令`
+      );
+    }
+    return truncate(await readFile(p, "utf-8"));
+  },
+};</code></pre>
+        </figure>
+        <p>从上到下数一数，它的每一个错误分支都在实践 3.2 节的原则：参数不对→告诉模型该给什么；给了目录→指路 list_files；文件太大→指路 run_command。<code>list_files</code> 结构同理（递归遍历、跳过 <code>SKIP_DIRS</code>、条目封顶 500），不再展开，完整实现见快照。</p>
+
+        <h3>4.8 tools.ts（三）：run_command——命令失败也是有用信息</h3>
+        <p><code>run_command</code> 用 Node 的 <code>exec</code> 实现，从简看核心一段——它把「错误转字符串」用在了一个容易想不到的地方：</p>
+        <figure class="code-block" data-lang="ts" data-add="9,10">
+          <figcaption class="code-head">
+            <span class="code-file">src/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    // exec 在命令失败（非零退出码 / 超时）时回调 err，我们把它接住转成普通字符串——
+    // 「命令失败」对模型是有用的反馈信息，不是需要中断循环的程序异常
+    return new Promise((resolve) =&gt; {
+      exec(command, { timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) =&gt; {
+        const parts: string[] = [];
+        if (stdout.trim() !== "") parts.push(stdout);
+        if (stderr.trim() !== "") parts.push(`--- stderr ---\n${stderr}`);
+        const output = parts.join("\n");
+        if (err) {
+          resolve(truncate(`命令执行失败：${err.message}\n${output}`));
+        } else {
+          resolve(truncate(output === "" ? "(命令执行成功，无输出)" : output));
+        }
+      });
+    });</code></pre>
+        </figure>
+        <p>三个细节：<code>timeout</code> 与 <code>maxBuffer</code> 是资源保险丝；stderr 单独加 <code>--- stderr ---</code> 标记，让模型分得清正常输出与报错文本；命令失败（非零退出码、超时）时连同 <code>err.message</code> 一起返回——「测试没通过」「命令不存在」恰恰是模型决定下一步的关键依据。完整实现（含入参校验与工具定义）见快照。</p>
+
+        <h3>4.9 main.ts：薄薄一层 REPL，一笔带过</h3>
+        <p><code>main.ts</code> 是重写后的入口：一个 REPL（read–eval–print loop，读入-求值-打印循环）——读一行输入、交给 <code>agent.run()</code>、打印回答，如此往复。这一层刻意保持「薄」：对话与工具的全部逻辑都在 <code>agent.ts</code> / <code>tools.ts</code> 里，入口只做接线。唯一值得单独看的是它交给 Agent 的 system prompt：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 极简 system prompt：只交代身份与工具使用习惯。
+// 别急着往里堆规则——第 04 章会专门研究 system prompt 的调教并重写它。
+const SYSTEM_PROMPT = [
+  "你是 miniharness，一个运行在用户终端里的编程助手。",
+  "你可以使用工具查看用户当前目录下的文件、执行命令。",
+  "回答与文件相关的问题前，先用工具收集必要信息，不要凭空猜测文件内容。",
+  "用中文回答，保持简洁。",
+].join("\n");</code></pre>
+        </figure>
+        <p>第三行「先用工具收集必要信息，不要凭空猜测」是循环能跑起来的行为前提——没有它，模型可能懒得调工具、直接编一个答案。此外还有两处工程细节值得知道（代码见快照）：未配置 API key 时打印中文配置引导后退出，不甩堆栈吓人；单轮出错（网络抖动、API 限流、坏 JSON）用 <code>try/catch</code> 接住、报错后继续对话，不退出进程。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 agent.ts 完整代码</h3>
+        <p>把第 4 节的碎片拼回完整文件。全文 87 行，默认展示前 30 行，点击底部按钮展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="30">
+          <figcaption class="code-head">
+            <span class="code-file">src/agent.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// agent.ts —— 最小 Agent Loop（第 02 章新增，本章主角）
+//
+// Agent 的本质是一个循环：把用户请求交给模型 → 模型要么直接回答、要么「提议」调用工具
+// → Harness 执行工具、把结果回填 → 模型基于新信息再决策……直到它给出最终回答。
+// 值得反复体会：这个循环本身没有任何「智能」，决策全部来自模型；
+// Harness（这个类）只负责忠实地执行与传话。课程后面的每一章，都是往这个循环上加能力。
+
+import type { ChatMessage, ContentBlock, LLMProvider, TextBlock, ToolUseBlock } from "./llm.js";
+import { runTool, toolDefs } from "./tools.js";
+
+/** 单次 run 的最大循环轮数：防止模型陷入「不停调工具」的死循环，白白烧 API 费用 */
+const MAX_TURNS = 20;
+
+export class Agent {
+  /** 对话历史（messages 数组）就是 Agent 的全部记忆。
+   *  跨会话记忆见第 04 章，上下文压缩见第 05 章——它们都建立在这个数组之上 */
+  private messages: ChatMessage[] = [];
+
+  constructor(
+    private provider: LLMProvider,
+    private system: string,
+  ) {}
+
+  /** 处理一条用户输入，驱动循环直到模型给出最终文本回答 */
+  async run(userInput: string): Promise&lt;string&gt; {
+    this.messages.push({ role: "user", content: userInput });
+
+    for (let turn = 0; turn &lt; MAX_TURNS; turn++) {
+      const res = await this.provider.chat({
+        system: this.system,
+        messages: this.messages,
+        tools: toolDefs(),
+      });
+
+      // 防御：极端情况下（未建模的块被适配层全部过滤、或兼容端点返回空回复），
+      // content 会是空数组。空 content 的 assistant 消息一旦进入历史，主流端点在
+      // 下一次请求时会以 400 拒绝（消息正文不允许为空），整个会话从此无法继续。
+      // 这里选择「不推入历史、直接结束本轮」，把重试的选择权交回给用户。
+      if (res.content.length === 0) {
+        return "（模型本轮返回了空回复，已丢弃、未写入历史，请换个问法重试）";
+      }
+
+      // 模型的回复必须原样进入历史——尤其是 tool_use 块：
+      // 回填结果时 API 会校验每个 tool_use 的 id 都有对应的 tool_result
+      this.messages.push({ role: "assistant", content: res.content });
+
+      const toolUses = res.content.filter((b): b is ToolUseBlock =&gt; b.type === "tool_use");
+
+      // 没有工具调用 = 模型认为信息已足够、任务完成，把文本块拼起来返回
+      if (toolUses.length === 0) {
+        const text = res.content
+          .filter((b): b is TextBlock =&gt; b.type === "text")
+          .map((b) =&gt; b.text)
+          .join("\n");
+        // 显式消费 stopReason：为 "max_tokens" 时，模型不是「说完了」，而是被输出
+        // 上限硬生生掐断。若不提示，用户会把半截回答当成完整结论——静默截断是
+        // Agent 最隐蔽的一类失败，宁可多一行提示，也不能让它悄悄溜过去。
+        if (res.stopReason === "max_tokens") {
+          return `${text}\n（回答因达到 max_tokens 上限被截断）`;
+        }
+        return text;
+      }
+
+      // 逐个执行工具，结果通过 tool_use_id 与 tool_use 一一配对
+      const results: ContentBlock[] = [];
+      for (const tu of toolUses) {
+        printToolCall(tu);
+        const output = await runTool(tu.name, tu.input);
+        results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+      }
+
+      // 工具结果以 user 角色回填——协议如此设计：工具结果被视为「环境的输入」，
+      // 与用户消息同侧。随后进入下一轮循环，让模型基于结果再决策
+      this.messages.push({ role: "user", content: results });
+    }
+
+    return `已达到单次运行的最大轮数（${MAX_TURNS}），先停在这里。可以换个问法或把任务拆小后继续。`;
+  }
+}
+
+/** 在终端打印一行灰色的工具调用提示：让「模型正在做什么」对用户可见。
+ *  \x1b[90m 是 ANSI 亮黑色（灰色），\x1b[0m 恢复默认色 */
+function printToolCall(tu: ToolUseBlock): void {
+  const args = JSON.stringify(tu.input);
+  const brief = args.length &gt; 120 ? `${args.slice(0, 120)}...` : args;
+  console.log(`\x1b[90m  ⚙ ${tu.name} ${brief}\x1b[0m`);
+}</code></pre>
+        </figure>
+
+        <h3>5.2 运行步骤</h3>
+        <p>前置要求：Node.js 20 或更高版本（Node 20+ 自带原生 <code>fetch</code>，与第 00 章的环境要求一致）。进入快照目录 <code>code/ch02-v0.1/</code>，三步起跑：</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / PowerShell 通用</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code># 1. 安装开发依赖（只有 typescript / tsx / @types/node，运行时零依赖）
+npm install
+
+# 2. 配置模型接入（二选一，见下文）
+
+# 3. 启动
+npm start</code></pre>
+        </figure>
+        <p>模型接入通过 4 个环境变量选择，印证课程论点「Model 可替换，Harness 是重点」：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>变量</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>LLM_PROVIDER</code></td><td><code>anthropic</code> 或 <code>openai</code>（后者指一切 OpenAI 兼容端点）</td></tr>
+              <tr><td><code>LLM_API_KEY</code></td><td>对应平台的 API Key</td></tr>
+              <tr><td><code>LLM_BASE_URL</code></td><td>端点地址（Anthropic 默认官方地址；OpenAI 兼容端点通常必填）</td></tr>
+              <tr><td><code>LLM_MODEL</code></td><td>模型名（Anthropic 默认 <code>claude-sonnet-5</code>；OpenAI 兼容端点必填）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>与第 00 章的衔接：那里设置的 <code>ANTHROPIC_API_KEY</code> / <code>DEEPSEEK_API_KEY</code> 是给 curl 练习用的；miniharness 统一读上表 <code>LLM_</code> 前缀的四件套，把 key 的值复制到 <code>LLM_API_KEY</code> 即可。</p>
+        <p><strong>方式一：Anthropic 官方 API。</strong></p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / zsh — Anthropic 官方 API</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>export LLM_PROVIDER=anthropic
+export LLM_API_KEY=sk-ant-xxxxxxxx
+# 可选：export LLM_MODEL=claude-sonnet-5
+npm start</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell — Anthropic 官方 API</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code>$env:LLM_PROVIDER = "anthropic"
+$env:LLM_API_KEY  = "sk-ant-xxxxxxxx"
+npm start</code></pre>
+        </figure>
+        <p><strong>方式二：OpenAI 兼容端点</strong>（DeepSeek / GLM / Qwen 等国产模型均可）。</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / zsh — 以 DeepSeek 为例</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>export LLM_PROVIDER=openai
+export LLM_API_KEY=sk-xxxxxxxx
+export LLM_BASE_URL=https://api.deepseek.com/v1
+export LLM_MODEL=deepseek-chat
+npm start</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell — 以智谱 GLM 为例</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code>$env:LLM_PROVIDER = "openai"
+$env:LLM_API_KEY  = "xxxxxxxx"
+$env:LLM_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
+$env:LLM_MODEL    = "glm-4-plus"
+npm start</code></pre>
+        </figure>
+        <p>更多兼容端点的 Base URL 与模型名速查表见快照 <code>README.md</code>。两个贴心细节：类型检查用 <code>npm run typecheck</code>（不产出文件）；未配置环境变量时运行 <code>npm start</code> 不会报堆栈错误，而是打印上述两种方式的完整配置引导后退出。</p>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>一次典型问答会触发 2~5 轮模型调用，每轮请求都携带全部历史，消耗数千到上万 token。量级参考：用 <code>claude-sonnet-5</code> 单次问答约 0.01~0.05 美元；用 DeepSeek 等低价模型约为其十分之一到几十分之一（视缓存命中情况）。把玩半小时通常花费在几元人民币以内——MAX_TURNS 上限与输出截断都在替你防意外烧钱。</p>
+        </div>
+
+        <h3>5.3 运行演示</h3>
+        <p>下面是本章验收任务的一次<strong>真实运行记录</strong>：在 Windows PowerShell 下按方式二接入 DeepSeek（<code>deepseek-chat</code>）启动快照，让 Agent 回答「这个项目的入口文件是哪个，它做了什么？」（即第 1 节的验收问题，就以快照项目自身为分析对象），随后追问一个小问题验证 REPL 的多轮交互。灰色的 <code>⚙</code> 行来自 <code>printToolCall</code>——每一行都是模型的一次工具提议、Harness 的一次执行、一次结果回填，也就是循环转了一圈：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">PowerShell — npm start（code/ch02-v0.1）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">npm start</span>
+
+<span class="t-dim">&gt; miniharness@0.1.0 start
+&gt; tsx src/main.ts</span>
+
+miniharness v0.1 —— 最小 Agent Loop（模型：openai / deepseek-chat）
+输入你的问题，exit / quit 退出。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">这个项目的入口文件是哪个，它做了什么？</span>
+<span class="t-dim">  ⚙ list_files {"path":"."}</span>
+<span class="t-dim">  ⚙ read_file {"path":"package.json"}</span>
+<span class="t-dim">  ⚙ read_file {"path":"src/main.ts"}</span>
+
+## 入口文件：`src/main.ts`
+
+项目的入口文件是 **`src/main.ts`**（`package.json` 中 `"start": "tsx src/main.ts"` 也指明了这一点）。
+
+### 它做了什么？
+
+`main.ts` 是一个**简洁的 REPL（交互式循环）**，只做三件事：
+
+1. **初始化** — 通过 `createProvider()` 创建 LLM 提供商，然后实例化一个 `Agent`（传入系统提示词）。
+2. **进入交互循环** — 从终端读取用户输入 → 交给 `agent.run(input)` 处理 → 打印回复 → 等待下一条输入。`exit` 或 `quit` 退出。
+3. **错误兜底** — API key 缺少或网络抖动等异常不会直接崩掉进程，而是打印友好提示后继续对话。
+
+代码本身刻意保持"薄"，对话管理和工具调用的全部逻辑都委托给了 `src/agent.ts` 和 `src/tools.ts`。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">src 目录下一共有几个 .ts 文件？</span>
+<span class="t-dim">  ⚙ list_files {"path":"src"}</span>
+
+`src` 目录下共有 **4 个** `.ts` 文件：
+
+1. `agent.ts`
+2. `llm.ts`
+3. `main.ts`
+4. `tools.ts`
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">真实运行记录（节选）</p>
+          <p>以上采集自一次真实运行（Windows PowerShell、Node v24、DeepSeek <code>deepseek-chat</code>），仅省略了本机 npm 全局配置产生的两行 warn 噪声。灰色 <code>⚙</code> 行在真实终端里就是 ANSI 灰色输出；模型的两段回答是它实际输出的 Markdown 源文（<code>##</code>、<code>**</code>、反引号都在），我们的终端不渲染 Markdown，原样保留。若按方式一配置 Anthropic，首行会显示 <code>anthropic / claude-sonnet-5</code>。这次运行模型只用到了 <code>list_files</code> 和 <code>read_file</code>——<code>run_command</code> 被触发时的 <code>⚙</code> 行形态完全相同，第 06 章才会给它加上权限确认。要注意：模型的措辞、工具调用的顺序与次数每次都会不同，实际输出还随你使用的模型与被分析的项目而异。判断跑通的标准不是「输出一模一样」，而是：Agent 自主连续调用了工具，且最终答案与项目事实相符。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p>想分析别的项目？工具支持绝对路径——直接把目标目录写进问题里（如「列出 D:\work\myapp 的结构并总结入口」），或把整个快照目录拷到目标项目旁边运行。</p>
+        </div>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道给 Agent 添一件新「手」（体验工具扩展的完整闭环），第二道改造已有工具，第三道给循环装上「用量仪表盘」、亲眼验证 2.2 节的推论。</p>
+
+        <details class="exercise">
+          <summary>练习 2-1：给 Agent 加一个 grep_files 工具</summary>
+          <div class="exercise-body">
+            <p>Claude Code 有专门的 Grep 工具按内容搜索，我们的 Agent 目前只能靠 <code>run_command</code> 拼 <code>grep</code> / <code>findstr</code> 命令（还得看模型猜对当前操作系统）。请给 <code>src/tools.ts</code> 加第四个工具 <code>grep_files</code>：在目录下递归搜索包含指定文本的行，按「文件:行号:行内容」返回。要求：遵守本章两条原则——一切错误返回字符串、结果过多要截断；跳过 <code>node_modules</code> 等大目录。完成后重启并提问「MAX_TURNS 在哪个文件里定义？值是多少？」，观察它是否会用你的新工具。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>以下实现可直接粘贴到 <code>src/tools.ts</code> 中 <code>runCommandTool</code> 之后（<code>readFile</code>、<code>readdir</code>、<code>path</code>、<code>SKIP_DIRS</code>、<code>truncate</code> 都已在文件里就绪，无需新增 import）：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/tools.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>// ---------- 练习 2-1：grep_files ----------
+
+const MAX_GREP_HITS = 200;
+
+const grepFilesTool: Tool = {
+  def: {
+    name: "grep_files",
+    description:
+      "在目录下递归搜索包含指定文本的行（区分大小写），按 文件:行号:行内容 返回，" +
+      "自动跳过 node_modules、.git 等目录。适合定位某个函数、字符串出现的位置。",
+    input_schema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "要搜索的文本（按包含匹配，非正则）" },
+        path: { type: "string", description: "搜索的根目录，默认为当前目录" },
+      },
+      required: ["pattern"],
+    },
+  },
+  async run(input) {
+    const pattern = input.pattern;
+    if (typeof pattern !== "string" || pattern === "") {
+      return "错误：pattern 参数必须是非空字符串";
+    }
+    const root = typeof input.path === "string" &amp;&amp; input.path !== "" ? input.path : ".";
+    const files: string[] = [];
+    await collectFiles(root, files);
+    const hits: string[] = [];
+    for (const file of files) {
+      let text: string;
+      try {
+        text = await readFile(file, "utf-8");
+      } catch {
+        continue; // 读不了的文件（二进制、无权限）直接跳过
+      }
+      const lines = text.split("\n");
+      for (let i = 0; i &lt; lines.length; i++) {
+        if (!lines[i].includes(pattern)) continue;
+        hits.push(`${file}:${i + 1}:${lines[i].trim()}`);
+        if (hits.length &gt;= MAX_GREP_HITS) {
+          return truncate(`${hits.join("\n")}\n...[命中过多，仅显示前 ${MAX_GREP_HITS} 条]`);
+        }
+      }
+    }
+    if (hits.length === 0) return `在 ${root} 下没有找到包含 "${pattern}" 的行`;
+    return truncate(hits.join("\n"));
+  },
+};
+
+/** 递归收集文件路径（复用 SKIP_DIRS 跳过大目录） */
+async function collectFiles(dir: string, out: string[]): Promise&lt;void&gt; {
+  const items = await readdir(dir, { withFileTypes: true });
+  for (const item of items) {
+    const full = path.join(dir, item.name);
+    if (item.isDirectory()) {
+      if (SKIP_DIRS.has(item.name)) continue;
+      await collectFiles(full, out);
+    } else {
+      out.push(full);
+    }
+  }
+}</code></pre>
+                </figure>
+                <p>生产实现应像快照的 <code>walk()</code> 一样在收集阶段就设上限，避免先遍历整棵树再截断输出的无谓磁盘 IO。</p>
+                <p>最后一步最关键——把它加入注册表（修改 <code>tools</code> 数组这一行）：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/tools.ts（练习答案，修改注册表）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>const tools: Tool[] = [readFileTool, listFilesTool, runCommandTool, grepFilesTool];</code></pre>
+                </figure>
+                <p>不需要改 <code>agent.ts</code> 的任何一行——工具定义随 <code>toolDefs()</code> 自动进入每次请求，分发随 <code>runTool</code> 自动生效。感受一下这种「加能力不动循环」的解耦：第 03 章的扩展机制就是把它推到极致。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 2-2：把 run_command 超时改为环境变量可配</summary>
+          <div class="exercise-body">
+            <p><code>COMMAND_TIMEOUT_MS</code> 目前写死 30 秒——跑一个慢测试套件可能不够用。把它改成可通过环境变量 <code>MINIHARNESS_COMMAND_TIMEOUT_MS</code> 覆盖，未设置或设置非法值（非正整数）时仍回落到 30 秒。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>替换 <code>src/tools.ts</code> 中 <code>COMMAND_TIMEOUT_MS</code> 的声明：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/tools.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>/** run_command 超时（毫秒）：默认 30 秒，可用环境变量 MINIHARNESS_COMMAND_TIMEOUT_MS 覆盖 */
+const envTimeout = Number(process.env.MINIHARNESS_COMMAND_TIMEOUT_MS);
+const COMMAND_TIMEOUT_MS = Number.isInteger(envTimeout) &amp;&amp; envTimeout &gt; 0 ? envTimeout : 30_000;</code></pre>
+                </figure>
+                <p>用法：bash 下 <code>export MINIHARNESS_COMMAND_TIMEOUT_MS=120000</code>，PowerShell 下 <code>$env:MINIHARNESS_COMMAND_TIMEOUT_MS = "120000"</code>。<code>Number()</code> 对未设置（<code>undefined</code>）返回 <code>NaN</code>、对空串返回 <code>0</code>，都不是正整数，回落逻辑因此天然覆盖。</p>
+                <p>别漏了一个隐蔽的收尾：<code>run_command</code> 的 description 里写着「30 秒超时」——那段文案是给<strong>模型</strong>看的。行为改了、描述没改，模型就会按错误的超时预期决策（比如不敢跑慢命令）。把描述同步改成实际值，或改写为「默认 30 秒，可配置」。「工具行为与工具描述保持一致」是工具设计的基本纪律，第 03 章还会展开。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 2-3：每轮打印 token 用量，亲眼看到「上下文只增不减」</summary>
+          <div class="exercise-body">
+            <p>两个 API 的响应里其实都带了 token 用量统计，只是 <code>llm.ts</code> 目前没接。请把它接出来：在 <code>LLMResponse</code> 上加可选的 <code>usage</code> 字段（两个 Provider 都填充），然后在 agent loop 里每轮打印一行灰色的用量。跑一个会连续调用工具的任务，观察输入 token 的变化曲线。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>第一步，扩展 <code>src/llm.ts</code> 的 <code>LLMResponse</code>：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/llm.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>export interface LLMResponse {
+  content: ContentBlock[];
+  stopReason: StopReason;
+  /** 本轮 token 用量。设为可选：个别兼容端点可能不返回 */
+  usage?: { inputTokens: number; outputTokens: number };
+}</code></pre>
+                </figure>
+                <p>第二步，<code>AnthropicProvider.chat</code> 里补充解析（响应字段名为 <code>usage.input_tokens</code> / <code>usage.output_tokens</code>）：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/llm.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>    const data = (await res.json()) as {
+      content: ContentBlock[];
+      stop_reason: string | null;
+      usage?: { input_tokens: number; output_tokens: number };
+    };
+    const content = data.content.filter((b) =&gt; b.type === "text" || b.type === "tool_use");
+    return {
+      content,
+      stopReason: mapAnthropicStop(data.stop_reason),
+      usage: data.usage
+        ? { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens }
+        : undefined,
+    };</code></pre>
+                </figure>
+                <p><code>OpenAICompatProvider</code> 侧对称处理：先给 <code>OAIResponse</code> 声明 <code>usage</code> 字段（OpenAI 格式的字段名是 <code>prompt_tokens</code> / <code>completion_tokens</code>），再在 <code>chat()</code> 末尾的 <code>return</code> 处映射成与 Anthropic 侧相同的形状——<code>prompt_tokens</code> 对应输入、<code>completion_tokens</code> 对应输出：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/llm.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>interface OAIResponse {
+  choices: Array&lt;{ message: { content: string | null; tool_calls?: OAIToolCall[] }; finish_reason: string }&gt;;
+  /** 与 Anthropic 侧同理，设为可选：个别兼容端点可能不返回 */
+  usage?: { prompt_tokens: number; completion_tokens: number };
+}
+
+// OpenAICompatProvider.chat() 末尾的 return { content, stopReason }; 改为：
+    return {
+      content,
+      stopReason,
+      usage: data.usage
+        ? { inputTokens: data.usage.prompt_tokens, outputTokens: data.usage.completion_tokens }
+        : undefined,
+    };</code></pre>
+                </figure>
+                <p>第三步，在 <code>src/agent.ts</code> 的 <code>chat()</code> 调用与空 content 防御之间插入打印：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/agent.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>      if (res.usage) {
+        console.log(
+          `\x1b[90m  [第 ${turn + 1} 轮] 输入 ${res.usage.inputTokens} tokens · 输出 ${res.usage.outputTokens} tokens\x1b[0m`,
+        );
+      }</code></pre>
+                </figure>
+                <p>预期观察：连续调用工具的任务里，<strong>输入 token 逐轮上涨</strong>——第 1 轮只有 system prompt、工具定义和你的问题，之后每轮都多出上一轮的 assistant 回复与工具结果；工具结果越大（如读了一个长文件）涨幅越陡。这就是 2.2 节「全量发送、只增不减」的实证，也是第 05 章上下文工程要解决的问题。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：tool_use 与 tool_result 的 id 配对错误（HTTP 400）</p>
+          <p>症状：回填工具结果后的下一次请求被 API 以 400 拒绝，错误信息指向某个 <code>tool_use_id</code> 找不到对应块，或某个 tool_use 缺少结果。三种典型成因：模型一次提议了多个工具而你只回填了第一个；<code>tool_use_id</code> 抄错或写成了工具名；把结果放进了隔一轮的消息。排查方法：发请求前打印 messages 末尾两条，核对上一条 assistant 里<em>每个</em> tool_use 的 id 是否都在<em>紧随其后</em>的 user 消息里有配对的 tool_result。快照的做法（4.5 节）天然免疫：把全部结果攒进一个数组、一次性回填。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：assistant 回复忘记原样入历史，Agent「失忆」</p>
+          <p>症状：模型反复调用同一个工具查同样的信息，像完全不记得自己刚做过什么；或者直接 400（回填的 tool_result 找不到对应的 tool_use——因为你根本没把带 tool_use 的那条 assistant 消息放进历史）。成因通常是只把回复的<em>文本</em>存了历史、丢掉了 tool_use 块。纪律只有一条（4.3 节）：<code>res.content</code> 原样 push，一个块都不许动。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：模型反复调用同一工具的死循环</p>
+          <p>症状：灰色 <code>⚙</code> 行刷屏，同一个工具、几乎相同的参数反复出现，直到撞上 MAX_TURNS。根因几乎总是<strong>工具结果没有给模型新信息</strong>——每次都返回同一句含糊的错误，模型就会换汤不换药地重试。对策：按 3.2 节把错误信息写成「操作指引」（错在哪、下一步试什么）；任务确实太大就拆小。记住 MAX_TURNS 只是止损的保险丝，不是修复——触发它说明上游有问题值得排查。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：OpenAI 兼容端点的 arguments 是 JSON 字符串，必须 parse</p>
+          <p>Anthropic 格式里 tool_use 的 <code>input</code> 是现成的对象；OpenAI 格式里对应的 <code>tool_calls[].function.arguments</code> 却是一个 <strong>JSON 字符串</strong>。自己写适配层时忘了 <code>JSON.parse</code>，工具拿到的入参就是一个字符串，取 <code>input.path</code> 得到 <code>undefined</code>，工具集体「参数错误」。本课快照不会踩到——<code>llm.ts</code> 适配层已经处理，连空串与坏 JSON 的防御都备好了：</p>
+        </div>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** OpenAI 的 arguments 是 JSON 字符串，parse 回对象。个别模型偶尔输出坏 JSON，这里抛出带上下文的错误交给上层（main.ts 保证单轮失败不退出进程） */
+function parseToolArguments(toolName: string, raw: string): Record&lt;string, unknown&gt; {
+  if (raw.trim() === "") return {};
+  try {
+    return JSON.parse(raw) as Record&lt;string, unknown&gt;;
+  } catch {
+    throw new Error(`模型返回的工具入参不是合法 JSON（工具 ${toolName}）：${raw}`);
+  }
+}</code></pre>
+        </figure>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 5：Windows 下 run_command 输出中文乱码</p>
+          <p>症状：工具结果里的中文变成乱码，模型基于乱码文本得出错误结论。原因：<code>exec</code> 默认走 cmd.exe，中文 Windows 的默认代码页是 GBK（936），输出按 UTF-8 解码就花了。最快的解法是让命令先切代码页：在提问时告诉 Agent「执行命令前先 <code>chcp 65001</code>」（或直接拼进命令：<code>chcp 65001 &gt;nul &amp;&amp; 你的命令</code>）。第 00 章坑 4 讲的是同一类终端中文乱码问题（<code>chcp 65001</code> 切换代码页方案），可一并参考。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="模型只会输出文本，tool_use 只是回复里的一段结构化「提议」；解析提议、真正执行工具的是本地的 Harness——agent.ts 循环调用的 runTool（定义于 tools.ts）。这也是 run_command 必须（在第 06 章）套上权限层的原因：执行发生在你的机器上。">
+          <p class="quiz-q">1. Agent 循环中，工具真正在哪里被执行？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 模型内部的沙箱环境里</button></li>
+            <li><button type="button" class="quiz-option">B. 模型厂商的服务器上</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 你的机器上，由 Harness（agent.ts 循环调用的 runTool，定义于 tools.ts）执行</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="tool_use 表示模型主动停下来等待：它已把想调用的工具与参数写进回复，接下来轮到 Harness 执行工具、按 id 回填 tool_result、再发起下一轮请求。工具结果此时还不存在——执行尚未发生。">
+          <p class="quiz-q">2. stopReason 为 "tool_use" 意味着什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 工具已经执行完毕，结果就在这条回复里</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 模型提议调用工具后停下，等 Harness 执行并回填结果</button></li>
+            <li><button type="button" class="quiz-option">C. 模型出错了，这一轮需要原样重试</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="LLM API 是无状态服务，服务端不保存你们聊到哪了；「连续对话」是 Harness 用 messages 数组维护、每轮全量发送营造出来的。代价是输入 token 随轮数持续上涨——这正是第 05 章上下文工程要管理的问题。">
+          <p class="quiz-q">3. 为什么每一轮请求都要把整个 messages 数组全量发给模型？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. LLM API 是无状态服务，「记忆」全靠 Harness 每轮带上完整历史</button></li>
+            <li><button type="button" class="quiz-option">B. 全量发送有批量折扣，比逐条发送更省钱</button></li>
+            <li><button type="button" class="quiz-option">C. API 要求每条消息必须凑满最小长度才能发送</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>能口述 agent loop 的完整时序：输入入历史 → 全量发送 → 模型提议 → Harness 执行 → 结果回填 → 再决策 → end_turn</span></label></li>
+          <li><label><input type="checkbox"> <span>ch02 快照在本机跑通，Agent 自主连续调用工具答对了「入口在哪、做了什么」</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释 tool_result 为什么以 user 角色回填，以及 id 配对出错会发生什么</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出「错误转字符串」「MAX_TURNS」「输出截断」各自防的是什么</span></label></li>
+          <li><label><input type="checkbox"> <span>完成了至少一道动手练习（推荐 2-1：给 Agent 加 grep_files）</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Anthropic tool use 官方文档</a> —— tool_use / tool_result 协议的权威定义，含并行调用、强制调用等本章未展开的细节。</li>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic《Building Effective Agents》</a> —— 官方对 agent loop 的抽象：「augmented LLM 在循环中基于环境反馈自主行动」；也帮你判断手头的问题到底需不需要 Agent。</li>
+          <li><a href="https://ampcode.com/notes/how-to-build-an-agent" target="_blank" rel="noopener">Thorsten Ball《How to Build an Agent》</a> —— 用几百行 Go 写出最小编程 Agent 的名文，与本章异曲同工。读完你会更确信：循环本身不难，难的是想通它为什么这么设计。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 03 章《工具系统与扩展机制》——本章的工具还写死在数组里（<code>tools.ts</code> 的注释已经预告了它的命运）。下一章引入极简扩展 API <code>register(api)</code>，暴露 tools / hooks / commands 三个注册口；快照重组为 <code>kernel/ + extensions/</code> 结构，交付首个扩展包 edit_file / write_file；随后<strong>内核冻结</strong>——此后每一章的新能力都以扩展的形式生长，一行内核代码都不改。你在本章亲手写下的这个循环，就是那颗被冻结的内核的心脏。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

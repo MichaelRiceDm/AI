@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>杂志编辑 · AI×游戏</title>
+<style>
+  :root { --mag-bg:#fbf9f4; --mag-ink:#1a1a1a; --mag-accent:#c8321f; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--mag-bg); color:var(--mag-ink); font-family:Georgia,"Songti SC","SimSun",serif; min-height:100vh; }
+  .wrap { max-width:960px; margin:0 auto; padding:44px 26px 84px; }
+  .masthead { text-align:center; border-bottom:3px double var(--mag-ink); padding-bottom:14px; margin-bottom:14px; }
+  .masthead .issue { font-size:11px; letter-spacing:4px; text-transform:uppercase; color:#888; }
+  .masthead h1 { font-size:58px; font-weight:900; letter-spacing:1px; line-height:1.1; }
+  .masthead h1 em { font-style:normal; color:var(--mag-accent); }
+  .tabs { display:flex; justify-content:center; gap:4px; border-bottom:1px solid var(--mag-ink); }
+  .tab { background:none; border:none; font-family:Georgia,"Songti SC",serif; font-size:13px; letter-spacing:2px; padding:12px 20px; cursor:pointer; color:#666; text-transform:uppercase; border-bottom:3px solid transparent; margin-bottom:-1px; }
+  .tab:hover { color:var(--mag-ink); }
+  .tab.active { color:var(--mag-ink); font-weight:700; border-bottom-color:var(--mag-accent); }
+  .ticker { display:flex; justify-content:space-between; font-size:11px; letter-spacing:1px; border-bottom:1px solid var(--mag-ink); padding:8px 2px; margin-bottom:30px; text-transform:uppercase; }
+  .cat-line { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:26px; }
+  .cat-label { font-size:26px; font-weight:900; }
+  .cat-label::before { content:"— "; color:var(--mag-accent); }
+  .cols { column-count:2; column-gap:36px; column-rule:1px solid #ddd; }
+  @media(max-width:720px){ .cols{column-count:1} }
+  .story { break-inside:avoid; margin-bottom:30px; }
+  .story .kicker { font-size:11px; letter-spacing:3px; text-transform:uppercase; color:var(--mag-accent); margin-bottom:6px; }
+  .story h3 { font-size:20px; font-weight:900; line-height:1.5; }
+  .story h3 a { color:inherit; text-decoration:none; }
+  .story h3 a:hover { color:var(--mag-accent); }
+  .story p { margin-top:8px; font-size:13.5px; line-height:1.85; color:#3a3a3a; }
+  .story .meta { margin-top:10px; font-size:11px; letter-spacing:1px; color:#999; text-transform:uppercase; }
+  .pull { font-size:24px; font-weight:900; font-style:italic; color:var(--mag-accent); border-top:2px solid var(--mag-ink); border-bottom:2px solid var(--mag-ink); padding:12px 0; margin-bottom:28px; break-inside:avoid; }
+  footer { text-align:center; margin-top:46px; font-size:12px; letter-spacing:2px; color:#888; border-top:1px solid #ccc; padding-top:20px; }
+  footer a { color:var(--mag-ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="masthead">
+    <div class="issue">Vol.20 · No.08 · 2026</div>
+    <h1>GAME<em>folio</em></h1>
+  </div>
+  <nav class="tabs">
+    <button class="tab active" data-cat="ai">AI 资讯</button>
+    <button class="tab" data-cat="game">游戏资讯</button>
+    <button class="tab" data-cat="idea">游戏创意</button>
+    <button class="tab" data-cat="news">综合资讯</button>
+  </nav>
+  <div class="ticker"><span>编辑精选 · 四频道</span><span id="liveMark">数据：内置</span></div>
+  <div class="cat-line"><span class="cat-label" id="catLabel">AI 资讯</span></div>
+  <div class="pull">“游戏是第九艺术，AI 是新的画笔。”</div>
+  <div class="cols" id="feed"></div>
+  <footer>杂志编辑 · 风格 09 / 20 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { kicker:"产业", t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { kicker:"开源", t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { kicker:"多模态", t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { kicker:"智能体", t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { kicker:"端侧", t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { kicker:"出海", t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { kicker:"新作", t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { kicker:"产业", t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { kicker:"赛事", t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { kicker:"工具", t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { kicker:"脑洞", t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { kicker:"原型", t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { kicker:"Jam", t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { kicker:"生成", t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { kicker:"文化", t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { kicker:"大会", t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { kicker:"开源", t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { kicker:"文娱", t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { kicker:"生活", t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { kicker:"盘点", t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveMark = document.getElementById("liveMark");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  feedEl.innerHTML = items.map(it => `
+    <article class="story">
+      <div class="kicker">${e(it.kicker || "新闻")}</div>
+      <h3><a href="#">${e(it.t)}</a></h3><p>${e(it.d || "")}</p>
+      <div class="meta">${e(it.s || "")} · ${e(it.tm || "")}</div>
+    </article>`).join("");
+  liveMark.textContent = live ? "数据：实时 ●" : "数据：内置";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

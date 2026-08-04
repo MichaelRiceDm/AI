@@ -1,0 +1,1103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch04 System Prompt 与记忆 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch04-prompt-memory" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">进阶篇 · ch04 · miniharness v0.3</p>
+          <h1>System Prompt 与记忆</h1>
+          <p class="chapter-meta">本章产出：prompts.ts（system prompt 分节组装）+ extensions/memory（AGENT.md 项目记忆）＝ miniharness v0.3（快照 code/ch04-v0.3）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于第 03 章</p>
+          <p>本章快照的 <code>kernel/</code> 四文件与 <code>extensions/file-tools/</code>，同<a href="ch03-tools-extensions.html">第 03 章《工具系统与扩展机制》</a>的 v0.2 快照<strong>逐字节一致</strong>——扩展机制（<code>register(api)</code> 的 tools / hooks / commands 三个注册口）与五个 hook 切点的来龙去脉在那一章有完整拆解。直接从本章上手也没问题：本章只用到其中两个注册口（<code>registerHook</code> / <code>registerCommand</code>）与一个切点（<code>session_start</code>），用法都会在正文现场讲清，完整定义见快照 <code>kernel/extensions.ts</code>。</p>
+        </div>
+
+        <p>这一章，miniharness 从「会干活」变成「懂规矩」。前两章有两笔预告都指向这里：第 02 章 4.2 节把 system prompt 一笔带过——「第 04 章专题研究」；第 03 章快照的 <code>main.ts</code> 注释里更是立了字据：「别急着往里堆规则——第 04 章会专门研究 system prompt 的调教并重写它」。本章兑现这两笔预告，同时干成一件对整个课程更重要的事：这是<strong>内核冻结后的第一章</strong>——本章的两项新能力（分节 system prompt、AGENT.md 项目记忆），从头到尾没有改动内核的任何一行。第 03 章立下的「新能力零内核改动」规矩，在这里第一次接受检验。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：学会用「分节 system prompt + AGENT.md 项目记忆」调教 Agent 的行为，并用对比实验验证每一处调教的真实效果。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch04-v0.3</code>：首次提问时看到灰色的 <code>✦ 已加载项目记忆</code> 提示行，回答里出现 AGENT.md 约定的行为变化（如「结论：」前缀），<code>/memory</code> 命令能查看本会话注入的记忆全文；</li>
+          <li>完成至少一次<strong>对比实验</strong>：删掉或改动 system prompt 的一节（或 AGENT.md 的一条约定）→ 重启 → 用同一个问题对比改动前后的行为差异；</li>
+          <li>能说清本章的三个关键认知：system prompt 是<em>每一轮请求</em>都携带的顶层参数；prompt 里的指令是概率性的「君子约定」，不是硬约束；项目记忆 = 会话开始时注入 system prompt 的项目文件，修改后<strong>重启会话才生效</strong>。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 system prompt：每一轮请求都带着的「行为准则」</h3>
+        <p>先把术语落定：<strong>system prompt（系统提示词）</strong>是发给模型的一段顶层指令，用来交代「你是谁、能做什么、按什么规矩做」。它不是对话的一部分——回顾第 02 章 2.6 节：<code>ChatMessage</code> 的角色只有 <code>user</code> 与 <code>assistant</code>，没有 system 角色。在我们的内部类型系统（Anthropic Messages API 语义）里，它是与 <code>messages</code> 并列的请求顶层参数：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface ChatRequest {
+  system?: string;
+  messages: ChatMessage[];
+  tools?: ToolDef[];
+  maxTokens?: number;
+}</code></pre>
+        </figure>
+        <p>一次完整请求的解剖如下图——本章的主角就是最上面那格：</p>
+        <svg viewBox="0 0 880 320" role="img" aria-label="ChatRequest 请求解剖图：请求由 system（顶层参数，含分节行为准则与项目记忆）、messages（对话历史）、tools（工具定义清单）组成，经 HTTPS 发给无状态的 Model；OpenAI 兼容端点没有顶层 system 参数，适配层把它转为消息列表的第一条 system 消息">
+          <rect class="diagram-box" x="20" y="36" width="400" height="264" rx="12"/>
+          <text class="diagram-text" x="220" y="64" text-anchor="middle" font-size="14">ChatRequest —— 每一轮发给模型的完整请求</text>
+          <rect class="diagram-box-accent" x="44" y="80" width="352" height="94" rx="10"/>
+          <text class="diagram-text" x="220" y="106" text-anchor="middle" font-size="13">system（顶层参数）—— 本章主角</text>
+          <text class="diagram-text-dim" x="220" y="128" text-anchor="middle" font-size="11">分节行为准则（prompts.ts）＋ 项目记忆（AGENT.md）</text>
+          <text class="diagram-text-dim" x="220" y="148" text-anchor="middle" font-size="11">每一轮都原样携带</text>
+          <rect class="diagram-box" x="44" y="188" width="352" height="46" rx="10"/>
+          <text class="diagram-text" x="220" y="216" text-anchor="middle" font-size="13">messages —— 对话历史（每轮全量，ch02）</text>
+          <rect class="diagram-box" x="44" y="248" width="352" height="42" rx="10"/>
+          <text class="diagram-text" x="220" y="274" text-anchor="middle" font-size="13">tools —— 工具定义清单（ch03）</text>
+          <line class="diagram-line" x1="420" y1="168" x2="560" y2="168"/>
+          <polyline class="diagram-line" points="552,163 560,168 552,173" fill="none"/>
+          <text class="diagram-text-dim" x="490" y="156" text-anchor="middle" font-size="11">HTTPS</text>
+          <rect class="diagram-box" x="560" y="134" width="160" height="68" rx="10"/>
+          <text class="diagram-text" x="640" y="162" text-anchor="middle" font-size="14">Model</text>
+          <text class="diagram-text-dim" x="640" y="186" text-anchor="middle" font-size="11">无状态：每轮从头读一遍</text>
+          <text class="diagram-text-dim" x="440" y="316" text-anchor="middle" font-size="11">OpenAI 兼容端点没有顶层 system 参数——适配层把它转为消息列表的第一条 role:"system" 消息</text>
+        </svg>
+        <p>两个要点。其一，<strong>system prompt 每一轮都要重新发送</strong>。这是第 02 章「模型没有记忆」认知的直接推论：LLM API 是无状态服务，行为准则和对话历史一样，每次请求都得从头交代一遍——快照 <code>kernel/llm.ts</code> 里，Anthropic 请求体的每一次组装都原样带上它：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts（AnthropicProvider.chat 内）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>      body: JSON.stringify({
+        model: this.model,
+        max_tokens: req.maxTokens ?? 4096,
+        system: req.system,
+        messages: req.messages,
+        tools: req.tools,</code></pre>
+        </figure>
+        <p>其二，「顶层参数」是 Anthropic 的语义；OpenAI 兼容端点走的是另一条路——system 是消息列表里的一条普通消息。这层差异由适配层抹平，Agent 完全无感：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 内部消息（Anthropic 语义）→ OpenAI 消息列表 */
+function toOAIMessages(req: ChatRequest): OAIMessage[] {
+  const out: OAIMessage[] = [];
+  if (req.system) out.push({ role: "system", content: req.system });</code></pre>
+        </figure>
+        <p>那 system prompt 与用户消息有什么本质区别？坦白说，在协议层面它们都只是文本。区别来自<strong>训练</strong>：主流模型在训练时被专门教导「system 里的指令具有更高的优先级与更长的效力」，所以同一句约束放在 system 里，比混在对话里更稳定、更不容易被后续对话「冲淡」。把行为准则放进 system，是让它「对每一轮决策都在场」的标准做法。</p>
+
+        <h3>2.2 行为调教的原理与边界：指令是概率，不是代码</h3>
+        <p><strong>行为调教</strong>，指的是通过修改 prompt 文本来改变模型的行为倾向——不改一行代码，只改「说给模型听的话」。它为什么有效？回想模型的工作方式：LLM 本质上是按概率逐个生成 token 的机器，prompt 里的每一句话都在改变后续输出的概率分布。「用中文回答」这句话进了 system prompt，模型生成中文回答的概率就大幅上升——但请注意措辞：是<em>概率上升</em>，不是<em>必然发生</em>。</p>
+        <p>这就是行为调教的边界，也是本章最重要的认知。把它和你熟悉的代码对照一下：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th></th><th>代码约束</th><th>prompt 指令</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>生效方式</td><td>执行路径，确定性</td><td>概率分布偏移，非确定性</td></tr>
+              <tr><td>违反的后果</td><td>不可能违反（除非代码有 bug）</td><td>小概率被忽略、被后续内容「冲淡」，且无任何报错</td></tr>
+              <tr><td>适合承载</td><td>绝不能出错的硬约束（如权限拦截）</td><td>行为倾向与偏好（语言、风格、习惯、优先级）</td></tr>
+              <tr><td>本课程的叫法</td><td>硬约束（第 06 章）</td><td>「君子约定」（第 02 章起沿用）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>这不是理论上的谨慎——本章第 5 节的真实运行记录里就有现成的实证：AGENT.md 约定「回答第一行以『结论：』开头」，第一问模型如约照办，同一会话里模型的第二次作答就把前缀忘了（记录里那次作答是终端上的第三次交互，但中间一次是本地命令 <code>/memory</code>，不占用模型轮次——「轮」的定义仍是 2.2 节讲过的一次模型请求/响应）。同一份 system prompt、同一个模型、同一个会话，指令时而生效、时而被忽略，这就是 prompt 类指令的日常形态。由此得出本章的分工原则：<strong>行为倾向交给 prompt（低成本、大概率生效），关键约束交给机制</strong>——后者就是第 06 章权限层要做的事，到时你会看到同一条「不要执行破坏性操作」如何从「君子约定」升级为「硬约束」。</p>
+
+        <h3>2.3 项目记忆：把「每次都要交代的话」存进项目</h3>
+        <p>用过几次 ch03 快照的人都会遇到同一种烦恼：每开一个新会话，都得把同样的话重新交代一遍——「这个项目的入口是 xxx」「回答先给结论」「写注释用中文」。因为 Agent 的记忆只有 messages 数组（第 02 章 2.2 节），进程一退，什么都不剩。</p>
+        <p>解法朴素得出奇：把这些「每次都要交代的话」写进一个文件，放在项目目录里，每次会话开始时自动读出来、注入 system prompt。这个文件就是<strong>项目记忆（project memory）</strong>——本课程约定文件名为 <code>AGENT.md</code>。它与对话历史构成了 Agent 记忆的两层：</p>
+        <ul>
+          <li><strong>短期记忆</strong>：messages 数组——活在进程里，会话结束即消失；</li>
+          <li><strong>长期记忆</strong>：AGENT.md——躺在项目里的普通 Markdown 文件，跨会话存在，每次会话开始时被重新注入。</li>
+        </ul>
+        <p>留意「放在项目目录里」这个设计：<strong>记忆属于项目，跟着目录走，不跟着程序走</strong>。在笔记工具的目录里启动，读到的是笔记工具的约定；换到另一个项目目录，就是另一份记忆。Claude Code 的 CLAUDE.md、社区通行的 AGENTS.md 规范，用的都是同一招——你每天在用的「Claude Code 怎么记得我项目的规矩」，机制上就是这一个文件。注入的完整时序如下：</p>
+        <svg viewBox="0 0 880 240" role="img" aria-label="项目记忆注入时序：npm start 启动时尚未读取 AGENT.md；首次向模型提问触发 session_start 切点，读取 AGENT.md 并注入 system prompt（打印 ✦ 提示行）；之后每一轮请求的 system prompt 都携带记忆，不再重读文件；修改 AGENT.md 后只有重启回到起点才会重新读取，不做热重载">
+          <rect class="diagram-box" x="20" y="56" width="180" height="76" rx="10"/>
+          <text class="diagram-text" x="110" y="84" text-anchor="middle" font-size="13">npm start 启动</text>
+          <text class="diagram-text-dim" x="110" y="106" text-anchor="middle" font-size="11">尚未读取 AGENT.md</text>
+          <text class="diagram-text-dim" x="110" y="122" text-anchor="middle" font-size="11">/memory：尚未加载</text>
+          <line class="diagram-line" x1="200" y1="94" x2="240" y2="94"/>
+          <polyline class="diagram-line" points="232,89 240,94 232,99" fill="none"/>
+          <rect class="diagram-box" x="240" y="56" width="180" height="76" rx="10"/>
+          <text class="diagram-text" x="330" y="84" text-anchor="middle" font-size="13">首次向模型提问</text>
+          <text class="diagram-text-dim" x="330" y="106" text-anchor="middle" font-size="11">agent.run() 第一次执行</text>
+          <line class="diagram-line" x1="420" y1="94" x2="460" y2="94"/>
+          <polyline class="diagram-line" points="452,89 460,94 452,99" fill="none"/>
+          <rect class="diagram-box-accent" x="460" y="56" width="180" height="76" rx="10"/>
+          <text class="diagram-text" x="550" y="84" text-anchor="middle" font-size="13">session_start</text>
+          <text class="diagram-text-dim" x="550" y="106" text-anchor="middle" font-size="11">读 AGENT.md → 注入</text>
+          <text class="diagram-text-dim" x="550" y="122" text-anchor="middle" font-size="11">system prompt（✦ 行）</text>
+          <line class="diagram-line" x1="640" y1="94" x2="680" y2="94"/>
+          <polyline class="diagram-line" points="672,89 680,94 672,99" fill="none"/>
+          <rect class="diagram-box" x="680" y="56" width="180" height="76" rx="10"/>
+          <text class="diagram-text" x="770" y="84" text-anchor="middle" font-size="13">之后每一轮请求</text>
+          <text class="diagram-text-dim" x="770" y="106" text-anchor="middle" font-size="11">system prompt 携带记忆</text>
+          <text class="diagram-text-dim" x="770" y="122" text-anchor="middle" font-size="11">不再重读文件</text>
+          <polyline class="diagram-line" points="770,132 770,196 110,196 110,140" fill="none"/>
+          <polyline class="diagram-line" points="105,148 110,140 115,148" fill="none"/>
+          <text class="diagram-text-dim" x="440" y="188" text-anchor="middle" font-size="11">修改 AGENT.md → 只有重启回到起点才会重新读取（不做热重载，见 3.4 节）</text>
+        </svg>
+        <p>为什么注入 system prompt，而不是伪装成一条用户消息塞进 messages？因为项目约定在语义上是「准则」而不是「对话」：放进 system，它与身份、安全约束等分节同级并列、位置稳定、每轮在场，享受 2.1 节说的训练层优待；混进对话历史，它就只是「用户曾经说过的一句话」，随着对话变长很容易被冲淡。</p>
+
+        <h3>2.4 记忆的价格：常驻 system prompt，每轮计费</h3>
+        <p>记忆不是免费的。2.1 节说过 system prompt 每一轮请求都原样携带——注入其中的记忆自然也是<strong>常驻</strong>的：AGENT.md 的每一个字符，都会出现在本会话<em>每一轮</em>请求的输入里，按输入 token 计费。算一笔账：一份 4,000 字符的 AGENT.md 约合一两千 token，一次 5 轮的任务它就要被发送 5 遍；一晚上把玩几十轮，它就是账单里一块稳定的「底噪」。所以写记忆的第一原则是<strong>宜精不宜长</strong>——本章的 memory 扩展还设了 8,000 字符的注入上限（超出截断，第 4 节详解），与内核工具结果的截断同一思路：任何要进上下文的内容，都得有上限。</p>
+        <p>顺带两个好消息：其一，<code>/memory</code>、<code>/help</code> 这类 REPL 命令完全在本地执行，不经过模型、不产生任何 API 费用，放心多用；其二，「system prompt 每轮开头一模一样」这件事在第 05 章讲 prompt caching 时会变成一个意外的红利——稳定不变的前缀是可以被缓存的。这里按下不表。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么把 system prompt 拆成四节</h3>
+        <p>第 03 章的 <code>SYSTEM_PROMPT</code> 是 <code>main.ts</code> 里的一个五行常量——能用，但每一行在管什么行为、改哪一行会影响什么，全都糊在一起。本章把它抽成独立的 <code>prompts.ts</code>，按「各管哪一类行为」分成四节：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>分节</th><th>管什么</th><th>改它会发生什么</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>身份定位（IDENTITY）</td><td>Agent 是谁、在哪干活、有什么能力</td><td>模型对「自己能做什么」的认知随之改变</td></tr>
+              <tr><td>工具使用原则（TOOL_PRINCIPLES）</td><td>什么时候动手、先取证再回答</td><td>直接影响幻觉率与工具调用习惯</td></tr>
+              <tr><td>安全约束（SAFETY）</td><td>给危险动作划线（君子约定）</td><td>影响模型的自我克制程度，但<strong>没有强制力</strong>（硬约束见第 06 章）</td></tr>
+              <tr><td>回答风格（STYLE）</td><td>语言与详略</td><td>想换回答语言 / 输出格式，改这一节就够</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>分节不是为了好看。system prompt 是 Harness「调教」模型行为的第一现场，而调教要有依据，就得能回答「我改了什么、影响了什么」——分节给了对比实验一个清晰的<strong>操作单元</strong>：一次只动一节，重启后用同一个问题对比，行为差异就能归因到那一节头上。糊成一团的 prompt 做不到这一点：改一个字都说不清动了哪类行为。Claude Code 的内置 system prompt 同样是高度分节的结构（工具说明、环境信息、行为准则各成板块），我们在 50 行的尺度上练的是同一门手艺。</p>
+        <p>顺带定义一下上表出现的「幻觉」（hallucination）：模型编造出看似合理、实际却不存在或与事实不符的内容——比如没读文件就断言它的内容、瞎编一个不存在的 API。TOOL_PRINCIPLES 节「先取证再回答」正是针对这一点：逼模型动手查证，而不是凭训练数据里的印象作答。</p>
+
+        <h3>3.2 「安全约束」为什么本章才独立成节</h3>
+        <p>四节里有三节的内容你都见过——唯独「安全约束」是新面孔。但它的语义并非凭空出现：从第 02 章起，它就藏在 <code>run_command</code> 的工具 description 里，冻结内核原文如下：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/tools.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const runCommandTool: Tool = {
+  def: {
+    name: "run_command",
+    description:
+      "在系统 shell 中执行一条命令，返回 stdout 与 stderr（30 秒超时）。" +
+      "适合运行测试、查看 git 状态、搜索文本等。命令在用户的真实机器上执行，务必谨慎，" +
+      "不要执行删除、覆盖等破坏性操作。",</code></pre>
+        </figure>
+        <p>藏在工具描述里有什么问题？工具 description 主要在模型<em>考虑调用该工具</em>时发挥作用；而危险动作不止一个入口——ch03 起 <code>edit_file</code> / <code>write_file</code> 也能覆盖、改坏文件，它们的描述里可没有这句话。把安全语义提升为 system prompt 的独立分节，它就<strong>对每一轮决策都在场</strong>，不管模型正打算用哪个工具。当然，2.2 节的边界在此依然成立：这只是把君子约定放到了更显眼的位置，约定的本性没有变——这一节的存在，正是给第 06 章「君子约定 vs 硬约束」留的对照组：到时候同一条约束会以 <code>before_tool</code> hook 的形式重写一遍，你可以亲手对比两种形态的可靠性差异。</p>
+
+        <h3>3.3 记忆为什么是扩展，而不是内核能力</h3>
+        <p>「读一个文件、拼进 system prompt」，这点逻辑写进内核也就十几行，为什么非要做成扩展？快照 <code>extensions/memory/index.ts</code> 的头注释把动机写得很清楚，原文照录：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts（头注释）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/memory/index.ts —— 项目记忆扩展（第 04 章新增）
+//
+// 内核冻结后的第一个新能力，全程零内核改动——扩展机制的成立由此得到第一次验证。
+// 原理一句话说完：会话开始时读取工作目录下的 AGENT.md，把内容注入 system prompt。
+// Agent 的「记忆」并不神秘：对话历史是短期记忆（活在 messages 数组里，进程一退就没），
+// AGENT.md 则是长期记忆——一个躺在项目里的普通文件，每次会话开始时被重新注入。
+// Claude Code 的 CLAUDE.md、社区通行的 AGENTS.md 规范，用的都是同一招。
+//
+// 本扩展同时用到 hooks 与 commands 两个注册口，二者靠模块级变量共享状态：
+//   registerHook("session_start")：读文件、注入 system prompt（每会话一次）；
+//   registerCommand("memory")   ：/memory 随时查看本会话注入了什么。
+//
+// 生效规则（本框架的稳定口径）：session_start 只在首次向模型提问前执行一次，
+// 修改 AGENT.md 后需重启程序才会生效——不做热重载。</code></pre>
+        </figure>
+        <p>答案的关键在第一行：<strong>「零内核改动」本身就是目的</strong>。第 03 章设计 <code>session_start</code> 切点时承诺过「向 system prompt 追加内容」这个能力（切点注释里白纸黑字写着「第 04 章记忆的落点」），但承诺是否成立，要等第一个真实用户来验证。memory 就是这个用户——<code>session_start</code> 切点的第一个「生产用户」。如果记忆这种再典型不过的 Harness 能力都得开内核后门才能实现，「极简内核 + 高扩展」就是一句空话；反过来，它若能全程只靠公开注册口长出来，后面的 context / permissions / trace 就都有了信心。这正是本章 diff 表把「kernel 零改动」放在头条的原因（4.1 节）。</p>
+        <p>还有一层现实理由：记忆的策略天然多样——读哪个文件、读几级目录、要不要合并用户级配置、截断线画在哪，不同团队全都不同。做成扩展，这些策略就是「可替换的一家之言」；焊进内核，它们就成了所有人都得接受的默认。内核只该承诺「会话开始时给扩展一次说话的机会」，至于说什么，是扩展的事。</p>
+
+        <h3>3.4 为什么「重启生效」，而不做热重载</h3>
+        <p>一个诱人的「改进」：监听 AGENT.md 的文件变化，改动后立刻更新 system prompt——所谓热重载。本框架明确不做，这是设计决策而非偷懒，理由有三：</p>
+        <ul>
+          <li><strong>会话一致性</strong>：system prompt 是本会话所有回答的共同依据。会话中途换准则，意味着第 3 轮和第 5 轮的回答遵循着不同的约定，行为对比、问题排查都会失去参照系——「同一会话，同一准则」是能省掉一大类诡异 bug 的纪律；</li>
+          <li><strong>实现复杂度不成比例</strong>：监听文件、跨平台的 watch 差异、与正在进行的循环赛跑……为一个「省一次重启」的收益引入这些，在教学框架里怎么算都不划算；</li>
+          <li><strong>业界同款</strong>：Claude Code 的 CLAUDE.md 同样在会话开始时读取，修改后新会话生效。「重启生效」不是我们的妥协，而是这类工具的通行口径。</li>
+        </ul>
+        <p>落到代码上，这个取舍由冻结内核的一个字段保证——<code>session_start</code> 只在首次 <code>run</code> 前执行一次：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** session_start 钩子只在首次 run 前执行一次（一个 Agent 实例 = 一个会话） */
+  private started = false;</code></pre>
+        </figure>
+        <p>所以本章的稳定口径是：<strong>修改 AGENT.md（或 prompts.ts）后，重启程序才会生效</strong>。这也是第 7 节头号常见坑的根源，与 <code>/memory</code> 命令存在的理由——它显示的是「本会话实际注入了什么」，磁盘上的文件改成什么样，它不管。</p>
+
+        <h3>3.5 对照 Claude Code</h3>
+        <p>miniharness v0.3 的两项能力，在 Claude Code 里都有成熟形态的对应物（细节以官方文档为准，见第 8 节延伸阅读）：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.3</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>prompts.ts</code> 分节组装（4 节、50 行）</td><td>内置 system prompt（行为准则、工具说明、环境信息等大量板块）</td><td>同为分节结构；Claude Code 的规模大得多，且随版本持续演进调优</td></tr>
+              <tr><td><code>AGENT.md</code>（单文件，当前工作目录）</td><td>CLAUDE.md</td><td>Claude Code 支持多级记忆：用户级 <code>~/.claude/CLAUDE.md</code>、项目级、子目录级逐级合并，还支持 <code>@文件路径</code> 导入其他文件</td></tr>
+              <tr><td><code>/memory</code>（只读查看注入内容）</td><td><code>/memory</code>（查看并编辑记忆文件）</td><td>我们只展示；Claude Code 可直接跳进编辑器，还支持 <code>#</code> 开头的输入快速追加记忆</td></tr>
+              <tr><td>8,000 字符截断上限</td><td>—（靠使用建议与上下文管理）</td><td>思路一致：记忆常驻上下文，宜精不宜长</td></tr>
+              <tr><td>修改后重启生效</td><td>会话开始时读取，新会话生效</td><td>口径相同</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>另外值得知道：社区已把「项目记忆文件」沉淀成了跨工具规范 <strong>AGENTS.md</strong>（agents.md），被多家 Agent 工具共同支持——我们的文件名 <code>AGENT.md</code> 与其精神一致，只是单数命名以强调「本课程自己的约定」。你在本章理解的机制（项目文件 → 会话开始注入 system prompt），对这一整族工具都成立。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 03 章的 v0.2，本章快照的变化——<strong>头条是第一行：内核零改动</strong>：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.2（ch03）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>kernel/</code> 四文件（agent / extensions / llm / tools）</td><td><strong>零改动</strong>（逐字节一致）</td><td>冻结内核：本章没有动内核的任何一行——「冻结」的第一次兑现</td></tr>
+              <tr><td><code>extensions/file-tools/index.ts</code></td><td><strong>零改动</strong>（逐字节一致）</td><td>ch03 的首个扩展包，原样沿用</td></tr>
+              <tr><td><code>prompts.ts</code></td><td><strong>新增</strong>（50 行）</td><td>system prompt 分节组装：四节常量 + <code>buildSystemPrompt()</code></td></tr>
+              <tr><td><code>extensions/memory/index.ts</code></td><td><strong>新增</strong>（101 行）</td><td>项目记忆扩展：session_start 注入 AGENT.md + <code>/memory</code> 命令</td></tr>
+              <tr><td><code>AGENT.md</code></td><td><strong>新增</strong></td><td>快照自带的示例项目记忆（开箱体验用，可删除）</td></tr>
+              <tr><td><code>main.ts</code></td><td>修改（仅接线）</td><td>引入 memory 扩展与 <code>buildSystemPrompt</code>，移除 <code>SYSTEM_PROMPT</code> 常量，banner 升 v0.3</td></tr>
+              <tr><td><code>tsconfig.json</code></td><td>修改（一行）</td><td><code>include</code> 补上 <code>"prompts.ts"</code>（背后有个真实踩过的坑，见第 7 节坑 3）</td></tr>
+              <tr><td><code>package.json</code></td><td>修改（版本号）</td><td>version 0.3.0 与描述更新</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>冻结内核仍是那 821 行（剔除注释与空行约 550 行实际代码），零运行时依赖不变。本章全部新代码合计约 150 行，全部长在内核之外——这就是「内核冻结后新能力零内核改动」第一次从口号变成事实。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">关于代码块里的绿色 + 行</p>
+          <p><code>prompts.ts</code> 与 <code>extensions/memory/index.ts</code> 整个文件都是新增，这两个文件的代码块里，绿色 <code>+</code> 行不表示「相对上一版的 diff」，而是标出每段最值得盯住的关键行；<code>main.ts</code> 与 <code>tsconfig.json</code> 的绿色 <code>+</code> 行才是相对 v0.2 的真实改动。标注为「冻结件」的引用块无 <code>+</code> 行——它们一行都没变。</p>
+        </div>
+
+        <h3>4.2 prompts.ts（一）：头注释——分节的动机</h3>
+        <p>50 行的 <code>prompts.ts</code> 值得全文精读。先看头注释，它把本章设计思路浓缩成了一段话：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">prompts.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// prompts.ts —— system prompt 的结构化组装（第 04 章新增）
+//
+// 第 03 章的 SYSTEM_PROMPT 是 main.ts 里的一个五行常量——能用，但每一行在管什么行为、
+// 改哪一行会影响什么，全都糊在一起。本章把它抽出来，按「各管哪种行为」分成四节：
+// 身份定位 / 工具使用原则 / 安全约束 / 回答风格。分节不是为了好看——system prompt
+// 是 Harness「调教」模型行为的第一现场，先看清每一节各管什么，才谈得上有依据地
+// 增删调整（本章正文的对比实验，就是逐节改动、观察行为变化）。
+//
+// 内容与第 03 章语义保持一致（对比实验需要一条清楚的基线），只有两处刻意变化：
+//   1. 新增显式的「安全约束」节——这条语义此前只藏在 run_command 工具的 description
+//      里，提升为独立分节让它对每次决策都在场，也为第 06 章「君子约定 vs 硬约束」铺垫；
+//   2. 各节加了「## 小标题」——memory 扩展经 session_start 注入的记忆片段带同款标题
+//      （见 extensions/memory/），模型最终看到的是一份分节统一的行为准则。</code></pre>
+        </figure>
+        <p>注意「内容与第 03 章语义保持一致」这句——它不是顺嘴一提，而是实验方法论：对比实验要能归因，基线就必须干净。如果本章趁重构之机把 prompt 大改一遍，那么行为变化到底来自「分节」还是来自「改词」，就永远说不清了。4.4 节会逐句核对这条基线。</p>
+
+        <h3>4.3 prompts.ts（二）：四节常量与 buildSystemPrompt</h3>
+        <p>四节常量，每节一个 doc 注释交代「这一节管什么行为」——这些注释就是对比实验的操作手册：</p>
+        <figure class="code-block" data-lang="ts" data-add="15-17">
+          <figcaption class="code-head">
+            <span class="code-file">prompts.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 身份定位：Agent 是谁、在哪里干活、有什么能力。模型对「自己能做什么」的认知全部来自这里 */
+const IDENTITY = [
+  "你是 miniharness，一个运行在用户终端里的编程助手。",
+  "你可以使用工具查看、修改用户当前目录下的文件，或执行命令。",
+].join("\n");
+
+/** 工具使用原则：约束「什么时候动手、以什么姿势动手」。先取证再回答，是抑制幻觉最有效的一条 */
+const TOOL_PRINCIPLES = [
+  "回答与文件相关的问题前，先用工具收集必要信息，不要凭空猜测文件内容。",
+  "修改文件前先读取原内容，确认要改的位置。",
+].join("\n");
+
+/** 安全约束：给危险动作划线。注意这只是「君子约定」——模型大概率遵守，但没有强制力，
+ *  真正的硬约束（权限确认层）是第 06 章的主题 */
+const SAFETY = [
+  "不要执行删除、覆盖等破坏性操作，除非用户明确提出了这样的要求。",
+].join("\n");
+
+/** 回答风格：语言与详略。想换回答语言或输出格式，改这一节就够了 */
+const STYLE = [
+  "用中文回答，保持简洁。",
+].join("\n");</code></pre>
+        </figure>
+        <p>每节都是「字符串数组 + <code>join("\n")</code>」的形式而非一整个长字符串——增删一条约定就是增删一行数组元素，diff 干净、实验方便。文件其余部分是组装函数：</p>
+        <figure class="code-block" data-lang="ts" data-add="6,12">
+          <figcaption class="code-head">
+            <span class="code-file">prompts.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/**
+ * 组装完整的 system prompt：身份定位作开篇，其余各节带「## 小标题」。
+ * 扩展经 session_start 切点注入的片段（如 memory 扩展的「## 项目记忆」）
+ * 会由内核追加在这份基础 prompt 之后——分节结构在那之后依然成立。
+ */
+export function buildSystemPrompt(): string {
+  return [
+    IDENTITY,
+    `## 工具使用原则\n${TOOL_PRINCIPLES}`,
+    `## 安全约束\n${SAFETY}`,
+    `## 回答风格\n${STYLE}`,
+  ].join("\n\n");
+}</code></pre>
+        </figure>
+        <p>把它在脑中执行一遍，模型实际收到的基础 system prompt 是这样一段文本（注意：下面是<strong>组装结果的推演示意</strong>，不是快照里的源码文件）：</p>
+        <figure class="code-block" data-lang="text">
+          <figcaption class="code-head">
+            <span class="code-file">buildSystemPrompt() 的返回值（推演示意，非源码文件）</span>
+            <span class="code-lang">text</span>
+          </figcaption>
+          <pre><code>你是 miniharness，一个运行在用户终端里的编程助手。
+你可以使用工具查看、修改用户当前目录下的文件，或执行命令。
+
+## 工具使用原则
+回答与文件相关的问题前，先用工具收集必要信息，不要凭空猜测文件内容。
+修改文件前先读取原内容，确认要改的位置。
+
+## 安全约束
+不要执行删除、覆盖等破坏性操作，除非用户明确提出了这样的要求。
+
+## 回答风格
+用中文回答，保持简洁。</code></pre>
+        </figure>
+        <p>三个细节：身份定位不带小标题，作为开篇直陈——「你是谁」是整份准则的主语，不该是个「小节」；各节之间用空行分隔（<code>join("\n\n")</code>），Markdown 味的排版是刻意的——模型对这种结构化文本的段落边界非常敏感；最后，doc 注释里预告了记忆片段会被内核「追加在这份基础 prompt 之后」，且带同款 <code>##</code> 小标题——模型最终看到的是一份分节风格统一的行为准则，项目记忆就像第五节一样自然续在后面。</p>
+
+        <h3>4.4 基线对照：ch03 的五句一句没丢</h3>
+        <p>现在核对基线。这是上一章快照里被本章移除的那个常量，原文照录：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">code/ch03-v0.2/main.ts（上一章快照，本章已移除该常量）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 极简 system prompt：只交代身份与工具使用习惯。
+// 别急着往里堆规则——第 04 章会专门研究 system prompt 的调教并重写它。
+const SYSTEM_PROMPT = [
+  "你是 miniharness，一个运行在用户终端里的编程助手。",
+  "你可以使用工具查看、修改用户当前目录下的文件，或执行命令。",
+  "回答与文件相关的问题前，先用工具收集必要信息，不要凭空猜测文件内容。",
+  "修改文件前先读取原内容，确认要改的位置。",
+  "用中文回答，保持简洁。",
+].join("\n");</code></pre>
+        </figure>
+        <p>逐句对账，五句全部逐字保留，各自归了位：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ch03 SYSTEM_PROMPT 的句子</th><th>在 v0.3 的去处</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>「你是 miniharness，一个运行在用户终端里的编程助手。」</td><td>IDENTITY 第 1 句（逐字保留）</td></tr>
+              <tr><td>「你可以使用工具查看、修改用户当前目录下的文件，或执行命令。」</td><td>IDENTITY 第 2 句（逐字保留）</td></tr>
+              <tr><td>「回答与文件相关的问题前，先用工具收集必要信息，不要凭空猜测文件内容。」</td><td>TOOL_PRINCIPLES 第 1 句（逐字保留）</td></tr>
+              <tr><td>「修改文件前先读取原内容，确认要改的位置。」</td><td>TOOL_PRINCIPLES 第 2 句（逐字保留）</td></tr>
+              <tr><td>「用中文回答，保持简洁。」</td><td>STYLE 唯一一句（逐字保留）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>相对基线的差异<strong>恰好两处</strong>，均已在头注释里自首：其一，新增 SAFETY 一句——「不要执行删除、覆盖等破坏性操作，除非用户明确提出了这样的要求。」它把 <code>run_command</code> description 里那句话（3.2 节引过，冻结内核里原句仍在）提升为全局分节，并补上了「除非用户明确提出」的豁免条件——没有豁免条件的一刀切禁令，会让模型连用户明说要做的清理工作都畏手畏脚；其二，组装时加了 <code>##</code> 小标题与空行分隔。除此之外一个字都没动。</p>
+
+        <h3>4.5 memory 扩展（一）：两个常量与模块级状态</h3>
+        <p>转入本章主角 <code>extensions/memory/index.ts</code>（101 行，头注释已在 3.3 节读过）。先看 import 之后的「配置与状态」区：</p>
+        <figure class="code-block" data-lang="ts" data-add="6,10,14,16">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>import { readFile } from "node:fs/promises";
+import * as path from "node:path";
+import type { Extension } from "../../kernel/extensions.js";
+
+/** 记忆文件名。从当前工作目录读取：记忆属于「项目」，跟着目录走，不跟着程序走 */
+const MEMORY_FILE = "AGENT.md";
+
+/** 注入上限（字符）：记忆常驻 system prompt，每轮请求都全量携带（也就每轮都计费）。
+ *  与内核工具结果的截断同一思路：任何要进上下文的内容，都得有上限 */
+const MAX_MEMORY_CHARS = 8_000;
+
+/** 本会话实际注入的记忆片段；null 表示没有注入。
+ *  与 loaded 组合出三种状态：尚未加载 / 已加载但无记忆 / 已加载且有记忆 */
+let injected: string | null = null;
+/** session_start 是否已执行过（它在首次提问时才触发，不是程序一启动就触发） */
+let loaded = false;</code></pre>
+        </figure>
+        <p>逐个说：</p>
+        <ul>
+          <li><code>MEMORY_FILE</code> 不带任何路径前缀——按<strong>当前工作目录</strong>解析，正是 2.3 节「记忆属于项目、跟着目录走」的代码落点。在哪个目录启动，就读哪个项目的记忆；</li>
+          <li><code>MAX_MEMORY_CHARS = 8_000</code> 是 2.4 节计费账的止损线，注释把动机写在了脸上；</li>
+          <li><code>injected</code> / <code>loaded</code> 是<strong>模块级变量</strong>——不属于任何函数或类，整个进程共享一份（ES 模块天然单例：无论被 import 多少次，模块只初始化一次）。它们是 hook 与 command 两个注册口之间的「共享黑板」：<code>loadMemory</code>（hook 侧）往上写，<code>showMemory</code>（command 侧）从上读。对本章的单会话 REPL，这个最简方案恰到好处。两个变量组合出三种状态——尚未加载（<code>loaded === false</code>）、已加载但无记忆（<code>loaded &amp;&amp; injected === null</code>）、已加载且有记忆——4.7 节的 <code>/memory</code> 会对这三态分别作答。</li>
+        </ul>
+
+        <h3>4.6 memory 扩展（二）：loadMemory——session_start 钩子</h3>
+        <p>核心函数只有 36 行，但每个分支都有讲究：</p>
+        <figure class="code-block" data-lang="ts" data-add="2,11,19,21,26,36">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** session_start 钩子：读取 AGENT.md，返回的文本由内核追加进 system prompt */
+async function loadMemory(): Promise&lt;string | void&gt; {
+  loaded = true;
+  let raw: string;
+  try {
+    raw = await readFile(MEMORY_FILE, "utf-8");
+  } catch (err) {
+    // 文件不存在是常态（多数目录本来就没有 AGENT.md）：静默跳过，不打扰用户。
+    // 其他读取失败（权限不足、路径被同名目录占用……）打印警告后跳过——
+    // 记忆是锦上添花的增强，绝不能因为它读不出来就拦住整个会话
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error(
+        `[memory] 读取 ${MEMORY_FILE} 失败（本会话不注入记忆）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return;
+  }
+  const content = raw.trim();
+  if (content === "") return; // 空文件视同没有记忆
+
+  const truncated = content.length &gt; MAX_MEMORY_CHARS;
+  const capped = truncated
+    ? `${content.slice(0, MAX_MEMORY_CHARS)}\n…（${MEMORY_FILE} 过长已截断，原始长度 ${content.length} 字符）`
+    : content;
+  // 片段带小标题与一句引导语：让模型明确这段内容的来源与效力（标题与 prompts.ts 的分节同款）
+  injected = [
+    `## 项目记忆（来自 ${MEMORY_FILE}）`,
+    "以下是用户为当前项目立下的长期约定，回答与操作时请始终遵循：",
+    "",
+    capped,
+  ].join("\n");
+  // 打一行灰色提示（与内核的工具调用行同款配色）：让「记忆已生效」对用户可见。
+  // 发生截断时如实报出——提示行谎报「全量注入」，比不提示更糟
+  const brief = truncated ? `原 ${content.length} 字符，已截断至 ${MAX_MEMORY_CHARS}` : `${content.length} 字符`;
+  console.log(`\x1b[90m  ✦ 已加载项目记忆 ${MEMORY_FILE}（${brief}），/memory 可查看\x1b[0m`);
+  return injected;
+}</code></pre>
+        </figure>
+        <p>从上到下五个设计点：</p>
+        <ul>
+          <li><strong>返回类型 <code>Promise&lt;string | void&gt;</code></strong>：这是 <code>session_start</code> 钩子签名的要求——「有话要说」就返回字符串（内核追加进 system prompt），「没话说」就返回 <code>undefined</code>（内核跳过）。三个提前 <code>return;</code>（读取失败、空文件）都走「没话说」路径；</li>
+          <li><strong>ENOENT 静默，其他错误警告</strong>：<code>ENOENT</code> 是 Node 文件系统错误码「文件不存在」——多数目录本来就没有 AGENT.md，这是<em>常态</em>而非错误，静默跳过、一个字都不打印；而权限不足、路径被同名目录占用等<em>反常</em>失败则打印警告后继续。区分常态与反常，是错误处理文案不吵不漏的关键。语法上，TS 的 catch 变量是 <code>unknown</code> 类型，<code>(err as NodeJS.ErrnoException)</code> 是类型断言：把它当作 Node 的错误对象来读 <code>code</code> 字段；</li>
+          <li><strong>刻意不抛异常</strong>：第 03 章内核给 <code>session_start</code> 定的语义是「钩子异常上抛、终止本次 run」——那条通道留给真正致命的初始化错误。memory 把一切读取失败都在自己内部消化掉，因为记忆是<strong>锦上添花的增强，不是会话的依赖</strong>——绝不能因为一个记忆文件读不出来，就拦住用户提问；</li>
+          <li><strong>截断保头弃尾</strong>：超过 8,000 字符时 <code>slice(0, MAX_MEMORY_CHARS)</code> 保留开头、丢弃结尾，并在片段末尾注明原始长度（沿用内核 <code>truncate</code>「告诉模型发生了什么」的思路）。推论很实用：<strong>重要的约定写在文件前面</strong>——练习 4-3 会让你亲眼验证；</li>
+          <li><strong>✦ 提示行如实措辞</strong>：注入成功打一行灰字（与内核 <code>⚙</code> 工具调用行同款 ANSI 灰色），让「记忆已生效」对用户可见；发生截断时如实报出「原 N 字符，已截断至 8000」——提示行谎报「全量注入」，比不提示更糟。诚实的可观测性，是调试 Agent 行为的第一块基石。</li>
+        </ul>
+
+        <h3>4.7 memory 扩展（三）：/memory 命令的三态回答</h3>
+        <figure class="code-block" data-lang="ts" data-add="4,10,17">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** /memory 命令：查看本会话注入了什么。三种状态给三种答案，如实回答、不装糊涂 */
+function showMemory(): string {
+  const lookupPath = path.resolve(MEMORY_FILE);
+  if (!loaded) {
+    return [
+      `项目记忆尚未加载：${MEMORY_FILE} 在你第一次向模型提问时才读取（session_start 切点）。`,
+      `查找路径：${lookupPath}`,
+    ].join("\n");
+  }
+  if (injected === null) {
+    return [
+      `本会话未注入项目记忆：会话开始时未发现 ${lookupPath}（或文件为空 / 读取失败）。`,
+      `想让 miniharness 记住项目约定？在该路径创建 ${MEMORY_FILE} 写入约定，然后重启程序——`,
+      `记忆只在会话开始时读取一次，运行中创建或修改不会生效。`,
+    ].join("\n");
+  }
+  return [`本会话已注入以下项目记忆（修改 ${MEMORY_FILE} 后重启生效）：`, "", injected].join("\n");
+}</code></pre>
+        </figure>
+        <p>4.5 节铺垫的三态在这里逐一兑现：<strong>尚未加载</strong>（还没提过问——顺便把 session_start 的时机教给用户）、<strong>已加载但无记忆</strong>（报出绝对查找路径 <code>path.resolve</code>，并给出「创建文件 + 重启」的行动指引）、<strong>已加载且有记忆</strong>（原样展示注入的片段）。每种状态都不装糊涂，且都顺手重申一遍「重启生效」的口径——用户最需要这句话的时刻，恰恰就是他对着 <code>/memory</code> 输出发懵的时刻。</p>
+        <p>再强调一个容易忽略的性质：<code>showMemory</code> 读的是模块级变量 <code>injected</code>，<strong>不重读磁盘</strong>。所以它展示的是「注入时刻的快照」——你改了磁盘上的 AGENT.md 之后再 <code>/memory</code>，看到的仍是旧内容。这不是 bug，恰是它作为「验证工具」的价值：<code>/memory</code> 的输出 = 模型此刻真正看到的记忆，两者永远一致（第 7 节坑 1 的排查法就建立在这一点上）。</p>
+
+        <h3>4.8 memory 扩展（四）：扩展入口——双注册口组合</h3>
+        <figure class="code-block" data-lang="ts" data-add="7,8">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 扩展入口 ----------
+
+/** 一个扩展同时使用 hook 与 command 两个注册口——注册口可以按需组合，不必只挑一个 */
+const memory: Extension = {
+  name: "memory",
+  register(api) {
+    api.registerHook("session_start", loadMemory);
+    api.registerCommand("memory", showMemory, "查看本会话注入的项目记忆（AGENT.md）");
+  },
+};
+
+export default memory;</code></pre>
+        </figure>
+        <p>ch03 的 file-tools 只用了 <code>registerTool</code> 一个注册口；memory 演示了注册口的<strong>组合使用</strong>——hook 负责「对模型做事」（注入记忆），command 负责「对用户做事」（提供查看入口），两者靠模块级状态共享数据。一个完整的 Harness 能力往往就是这样的组合：机制 + 可观测入口。往后各章会反复见到这个模式。</p>
+
+        <h3>4.9 冻结内核里的落点：session_start 从哪里被调用</h3>
+        <p>memory 扩展注册的钩子，最终在内核的哪里被执行？两段冻结件引用（本章零改动，它们在 ch03 就已就位——本章只是让它们第一次有了「生产用户」）。先看 agent loop 的调用点：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 处理一条用户输入，驱动循环直到模型给出最终文本回答 */
+  async run(userInput: string): Promise&lt;string&gt; {
+    // 切点 session_start：给扩展一次机会向 system prompt 追加内容（第 04 章 AGENT.md 记忆的落点）
+    if (!this.started) {
+      this.system = await runSessionStart(this.system);
+      this.started = true;
+    }</code></pre>
+        </figure>
+        <p>三个关键信息都在这七行里：切点位于 <code>run()</code> 的<strong>最开头</strong>——所以它在「首次提问时」触发，而不是程序一启动就触发（第 7 节坑 2 的答案）；<code>this.started</code> 保证只执行一次——「重启才生效」的内核侧根据（3.4 节）；执行结果<strong>覆写 <code>this.system</code></strong>——注入是持久的，此后每一轮请求携带的都是「基础 prompt + 记忆」的完整版本。再看被调用的 <code>runSessionStart</code>：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 依次执行 session_start 钩子，把各扩展贡献的片段追加到基础 system prompt 之后。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runSessionStart(baseSystem: string): Promise&lt;string&gt; {
+  const parts = [baseSystem];
+  for (const h of hooks.session_start) {
+    const extra = await h.fn();
+    if (extra) parts.push(extra);
+  }
+  return parts.join("\n\n");
+}</code></pre>
+        </figure>
+        <p>基础 prompt 永远排第一，各扩展的片段按注册顺序追加，节间同样以空行分隔（<code>join("\n\n")</code>）——与 <code>buildSystemPrompt</code> 的组装规则严丝合缝，这就是 4.3 节说「项目记忆像第五节一样自然续在后面」的机制保证。<code>if (extra)</code> 则对应钩子「没话说」的路径：返回 <code>undefined</code> 的钩子不留任何痕迹。</p>
+
+        <h3>4.10 main.ts 与 tsconfig.json：纯接线</h3>
+        <p>最后是入口。<code>main.ts</code> 的改动小到可以一屏看完——这正是要点：<strong>接入一个新能力，入口只需要「知道它存在」</strong>。三处改动，第一处是 import：</p>
+        <figure class="code-block" data-lang="ts" data-add="7,8">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>import * as readline from "node:readline/promises";
+import { Agent } from "./kernel/agent.js";
+import { listCommands, loadExtensions, registerCommand, runCommand } from "./kernel/extensions.js";
+import { createProvider } from "./kernel/llm.js";
+import { toolDefs } from "./kernel/tools.js";
+import fileTools from "./extensions/file-tools/index.js";
+import memory from "./extensions/memory/index.js";
+import { buildSystemPrompt } from "./prompts.js";</code></pre>
+        </figure>
+        <p>第二处，把 memory 排进扩展清单：</p>
+        <figure class="code-block" data-lang="ts" data-add="1-3,8">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 想给 miniharness 添能力？写一个扩展、加进这个数组，内核一行不用动。
+  // 本章的 memory 是内核冻结后第一个照此长出来的能力（AGENT.md 项目记忆），
+  // 后续章节的 context / permissions… 会继续排进这份清单。
+  // 注册失败（扩展初始化出错、工具/命令重名…）是启动期配置错误：启动即失败，
+  // 但只打印 message、不甩堆栈吓人——与下面缺 API key 的处理同一姿势
+  let loaded: string[];
+  try {
+    loaded = await loadExtensions([fileTools, memory]);</code></pre>
+        </figure>
+        <p>第三处，构造 Agent 时用 <code>buildSystemPrompt()</code> 换掉已搬走的 <code>SYSTEM_PROMPT</code> 常量：</p>
+        <figure class="code-block" data-lang="ts" data-add="3">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    const provider = createProvider();
+    modelDesc = `${provider.name} / ${provider.model}`;
+    agent = new Agent(provider, buildSystemPrompt());</code></pre>
+        </figure>
+        <p>此外主要是 banner 的版本号与文案（<code>miniharness v0.3 —— System Prompt 与记忆</code>）、模块头注释与 <code>package.json</code> 描述字段的同步更新——都是跟随版本号走的文档性改动，不影响功能。还有一处一行的配套改动很容易被忽略——<code>tsconfig.json</code> 的 <code>include</code> 要补上新文件：</p>
+        <figure class="code-block" data-lang="json" data-add="12">
+          <figcaption class="code-head">
+            <span class="code-file">tsconfig.json</span>
+            <span class="code-lang">json</span>
+          </figcaption>
+          <pre><code>{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["kernel", "extensions", "main.ts", "prompts.ts"]
+}</code></pre>
+        </figure>
+        <p><code>kernel</code> 与 <code>extensions</code> 是目录，目录下新增文件自动纳入检查；而 <code>prompts.ts</code> 是<strong>根级散文件</strong>，必须逐个列名。漏掉它，<code>npm run typecheck</code> 会对这个文件视而不见、一路绿灯——错误要到运行时才炸出来。这个坑本章快照制作时真实踩过，细节见第 7 节坑 3。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 extensions/memory/index.ts 完整代码</h3>
+        <p>把第 4 节的碎片拼回完整文件（<code>prompts.ts</code> 的全文已在 4.2 / 4.3 节完整呈现，不再重复）。全文 101 行，默认展示前 30 行，点击底部按钮展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="30">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/memory/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/memory/index.ts —— 项目记忆扩展（第 04 章新增）
+//
+// 内核冻结后的第一个新能力，全程零内核改动——扩展机制的成立由此得到第一次验证。
+// 原理一句话说完：会话开始时读取工作目录下的 AGENT.md，把内容注入 system prompt。
+// Agent 的「记忆」并不神秘：对话历史是短期记忆（活在 messages 数组里，进程一退就没），
+// AGENT.md 则是长期记忆——一个躺在项目里的普通文件，每次会话开始时被重新注入。
+// Claude Code 的 CLAUDE.md、社区通行的 AGENTS.md 规范，用的都是同一招。
+//
+// 本扩展同时用到 hooks 与 commands 两个注册口，二者靠模块级变量共享状态：
+//   registerHook("session_start")：读文件、注入 system prompt（每会话一次）；
+//   registerCommand("memory")   ：/memory 随时查看本会话注入了什么。
+//
+// 生效规则（本框架的稳定口径）：session_start 只在首次向模型提问前执行一次，
+// 修改 AGENT.md 后需重启程序才会生效——不做热重载。
+
+import { readFile } from "node:fs/promises";
+import * as path from "node:path";
+import type { Extension } from "../../kernel/extensions.js";
+
+/** 记忆文件名。从当前工作目录读取：记忆属于「项目」，跟着目录走，不跟着程序走 */
+const MEMORY_FILE = "AGENT.md";
+
+/** 注入上限（字符）：记忆常驻 system prompt，每轮请求都全量携带（也就每轮都计费）。
+ *  与内核工具结果的截断同一思路：任何要进上下文的内容，都得有上限 */
+const MAX_MEMORY_CHARS = 8_000;
+
+/** 本会话实际注入的记忆片段；null 表示没有注入。
+ *  与 loaded 组合出三种状态：尚未加载 / 已加载但无记忆 / 已加载且有记忆 */
+let injected: string | null = null;
+/** session_start 是否已执行过（它在首次提问时才触发，不是程序一启动就触发） */
+let loaded = false;
+
+/** session_start 钩子：读取 AGENT.md，返回的文本由内核追加进 system prompt */
+async function loadMemory(): Promise&lt;string | void&gt; {
+  loaded = true;
+  let raw: string;
+  try {
+    raw = await readFile(MEMORY_FILE, "utf-8");
+  } catch (err) {
+    // 文件不存在是常态（多数目录本来就没有 AGENT.md）：静默跳过，不打扰用户。
+    // 其他读取失败（权限不足、路径被同名目录占用……）打印警告后跳过——
+    // 记忆是锦上添花的增强，绝不能因为它读不出来就拦住整个会话
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error(
+        `[memory] 读取 ${MEMORY_FILE} 失败（本会话不注入记忆）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return;
+  }
+  const content = raw.trim();
+  if (content === "") return; // 空文件视同没有记忆
+
+  const truncated = content.length &gt; MAX_MEMORY_CHARS;
+  const capped = truncated
+    ? `${content.slice(0, MAX_MEMORY_CHARS)}\n…（${MEMORY_FILE} 过长已截断，原始长度 ${content.length} 字符）`
+    : content;
+  // 片段带小标题与一句引导语：让模型明确这段内容的来源与效力（标题与 prompts.ts 的分节同款）
+  injected = [
+    `## 项目记忆（来自 ${MEMORY_FILE}）`,
+    "以下是用户为当前项目立下的长期约定，回答与操作时请始终遵循：",
+    "",
+    capped,
+  ].join("\n");
+  // 打一行灰色提示（与内核的工具调用行同款配色）：让「记忆已生效」对用户可见。
+  // 发生截断时如实报出——提示行谎报「全量注入」，比不提示更糟
+  const brief = truncated ? `原 ${content.length} 字符，已截断至 ${MAX_MEMORY_CHARS}` : `${content.length} 字符`;
+  console.log(`\x1b[90m  ✦ 已加载项目记忆 ${MEMORY_FILE}（${brief}），/memory 可查看\x1b[0m`);
+  return injected;
+}
+
+/** /memory 命令：查看本会话注入了什么。三种状态给三种答案，如实回答、不装糊涂 */
+function showMemory(): string {
+  const lookupPath = path.resolve(MEMORY_FILE);
+  if (!loaded) {
+    return [
+      `项目记忆尚未加载：${MEMORY_FILE} 在你第一次向模型提问时才读取（session_start 切点）。`,
+      `查找路径：${lookupPath}`,
+    ].join("\n");
+  }
+  if (injected === null) {
+    return [
+      `本会话未注入项目记忆：会话开始时未发现 ${lookupPath}（或文件为空 / 读取失败）。`,
+      `想让 miniharness 记住项目约定？在该路径创建 ${MEMORY_FILE} 写入约定，然后重启程序——`,
+      `记忆只在会话开始时读取一次，运行中创建或修改不会生效。`,
+    ].join("\n");
+  }
+  return [`本会话已注入以下项目记忆（修改 ${MEMORY_FILE} 后重启生效）：`, "", injected].join("\n");
+}
+
+// ---------- 扩展入口 ----------
+
+/** 一个扩展同时使用 hook 与 command 两个注册口——注册口可以按需组合，不必只挑一个 */
+const memory: Extension = {
+  name: "memory",
+  register(api) {
+    api.registerHook("session_start", loadMemory);
+    api.registerCommand("memory", showMemory, "查看本会话注入的项目记忆（AGENT.md）");
+  },
+};
+
+export default memory;</code></pre>
+        </figure>
+
+        <h3>5.2 运行步骤与自带的示例记忆</h3>
+        <p>运行方式与前两章完全相同：进入快照目录 <code>code/ch04-v0.3/</code>，<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量 → <code>npm start</code>。模型接入的两种方式（Anthropic 官方 / OpenAI 兼容端点）与第 02 章 5.2 节一字不差，本章不再重复，速查表见快照 <code>README.md</code>。</p>
+        <p>本章快照有一点特别：<strong>自带一份示例 <code>AGENT.md</code></strong>，开箱就能体验记忆注入——在快照目录里 <code>npm start</code>，随便问一个问题，就能看到 <code>✦</code> 行与「结论：」前缀。全文如下：</p>
+        <figure class="code-block" data-lang="text">
+          <figcaption class="code-head">
+            <span class="code-file">AGENT.md（快照自带的示例项目记忆）</span>
+            <span class="code-lang">text</span>
+          </figcaption>
+          <pre><code># 项目记忆（随快照自带的示例）
+
+这是第 04 章快照自带的示例 AGENT.md：下面的约定会在会话开始时注入 system prompt，
+让你在本目录 `npm start` 后随便问一个问题，就能亲眼看到「项目记忆」生效
+（回答第一行会出现「结论：」前缀）。不想要它时，删除本文件后重启即可。
+
+## 项目背景
+
+- 本目录是 miniharness v0.3 的代码快照：`kernel/` 是已冻结的极简内核，`extensions/` 下是扩展，`main.ts` 是 REPL 入口。
+
+## 回答约定
+
+- 回答任何问题时，第一行先以「结论：」开头给出一句话结论，然后再展开说明。
+- 描述本项目代码时，用「内核 / 扩展」的术语说明文件归属。
+
+## 代码约定
+
+- 为本项目编写或修改代码时，注释一律使用中文。
+- 本项目零运行时依赖：不要引入任何第三方 npm 包。
+</code></pre>
+        </figure>
+        <p>它同时是一份「AGENT.md 该长什么样」的参考样本：项目背景 / 回答约定 / 代码约定三节，每条约定一句话，全文数百字符——2.4 节「宜精不宜长」的示范。跑通体验后，推荐立刻做一轮最小对比实验（也是本章验收标准之二）：</p>
+        <ol>
+          <li>问「这个项目的入口文件是哪个？」——记下回答形态（应有「结论：」前缀）；</li>
+          <li><code>exit</code> 退出，把 AGENT.md 里「结论：」那一条约定删掉；</li>
+          <li>重启 <code>npm start</code>，问<strong>同一个问题</strong>——前缀应当消失；</li>
+          <li>用 <code>/memory</code> 核对两次会话各自真正注入了什么。</li>
+        </ol>
+        <div class="callout callout-warn">
+          <p class="callout-title">运行本章代码前，先读安全提示</p>
+          <p>本章尚无权限确认层（第 06 章的主题），而快照里已有<strong>三个能改动你机器的工具</strong>：<code>run_command</code> 会在你的真实机器上执行模型给出的任意命令，<code>edit_file</code> / <code>write_file</code> 会直接修改、覆盖真实磁盘上的文件。请只在你信任的、且有版本管理（如 git）可回滚的目录里运行本程序，不要在生产机器上使用。另有一条本章新增的提醒：<strong><code>AGENT.md</code> 的内容会原样注入 system prompt</strong>——它和用户输入一样是「说给模型听的话」，一份来路不明的记忆文件就是一份来路不明的指令（这类风险统称提示注入 / prompt injection，第 06 章展开）。请只把你自己写的、或你逐字读过的文件当作记忆。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>与前两章同一量级：一次典型问答 2~5 轮模型调用，用 <code>claude-sonnet-5</code> 约 0.01~0.05 美元，用 DeepSeek 等低价模型约为其十分之一到几十分之一；把玩半小时通常花费在几元人民币以内。本章的新变量是记忆：AGENT.md 常驻 system prompt、每轮计费（8,000 字符截断是止损线）。而 <code>/memory</code>、<code>/help</code> 这类 REPL 命令完全在本地执行，不消耗任何 token。</p>
+        </div>
+
+        <h3>5.3 运行演示</h3>
+        <p>下面是一次<strong>真实运行记录</strong>。为了演示「记忆属于项目、跟着目录走」，这次没有在快照目录里跑，而是把工作目录设为一个迷你练习项目 <code>mini-notes</code>（一个 <code>notes.js</code> + <code>package.json</code> 的命令行笔记小工具），目录里另放了一份 155 字符的 AGENT.md，约定三件事：项目背景（mini-notes 是什么）、回答第一行以「结论：」开头、代码注释一律中文。三轮交互依次演示：记忆注入与行为生效 → <code>/memory</code> 查看 → 记忆约束真实的写代码动作：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">PowerShell — npx tsx main.ts（miniharness v0.3 · 工作目录：mini-notes）</span>
+          </div>
+          <pre class="terminal-body">miniharness v0.3 —— System Prompt 与记忆（模型：openai / deepseek-chat）
+已加载扩展：file-tools、memory。输入你的问题，/help 查看工具与命令，exit / quit 退出。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">removeNote 是怎么处理越界序号的？</span>
+<span class="t-dim">  ✦ 已加载项目记忆 AGENT.md（155 字符），/memory 可查看</span>
+<span class="t-dim">  ⚙ read_file {"path":"notes.js"}</span>
+
+结论：`removeNote` 通过 `index &lt; 1 || index &gt; notes.length` 判断序号是否越界，如果越界则打印提示信息并直接 `return`，不会修改数据。
+
+具体逻辑在 `removeNote` 函数中：
+
+```js
+function removeNote(index) {
+  const notes = loadNotes();
+  if (index &lt; 1 || index &gt; notes.length) {
+    console.log(`无效的笔记序号：${index}`);
+    return;
+  }
+  notes.splice(index - 1, 1);
+  saveNotes(notes);
+}
+```
+
+- 序号小于 1（比如传了 0 或负数）→ 越界
+- 序号大于 `notes.length`（比如总共 3 条却传 5）→ 越界
+- 越界时只输出提示信息，不执行 `splice` 和 `saveNotes`，数据安全不受影响
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/memory</span>
+
+本会话已注入以下项目记忆（修改 AGENT.md 后重启生效）：
+
+## 项目记忆（来自 AGENT.md）
+以下是用户为当前项目立下的长期约定，回答与操作时请始终遵循：
+
+# 项目记忆
+
+## 项目背景
+
+- 这是 mini-notes：一个用 JSON 文件存储数据的命令行笔记小工具，入口是 notes.js。
+
+## 回答约定
+
+- 回答任何问题时，第一行先以「结论：」开头给出一句话结论，然后再展开说明。
+
+## 代码约定
+
+- 为本项目编写或修改代码时，注释一律使用中文。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">给 notes.js 里的 removeNote 函数加一段函数头注释，说明参数与行为</span>
+<span class="t-dim">  ⚙ edit_file {"path":"notes.js","old_string":"function removeNote(index) {\n  const notes = loadNotes();\n  if (index &lt; 1 || index &gt; ...</span>
+
+已为 `removeNote` 添加了函数头注释，说明了参数 `index` 的含义（从 1 开始）以及越界时的行为。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">真实运行记录（全文）</p>
+          <p>以上采集自一次真实运行（Windows PowerShell、Node v24、DeepSeek <code>deepseek-chat</code>、UTF-8 代码页），以快照自带的 <code>tsx</code> 直接运行 <code>main.ts</code>（与 <code>npm start</code> 等价，故没有 npm 的包装输出行）。相对逐字节原始抓取仅有两处、且仅两处非内容转换：灰色提示行（<code>✦</code> 与 <code>⚙</code>）在真实终端里是 ANSI 灰色输出，此处按渲染后的样子还原为普通文本；本次以投喂脚本非交互驱动输入（检测到提示符后写入下一行），输入回显与真人击键回显逐字符相同。除此之外，banner、提示行与模型回答一律逐字保留——模型回答中的 Markdown 源文（<code>```js</code> 围栏、反引号）原样可见，我们的终端不渲染 Markdown。判断你自己是否跑通的标准不是「输出一模一样」——模型措辞与工具调用次序每次都会不同——而是：<code>✦</code> 行出现、AGENT.md 里的约定在回答中可观察地生效、<code>/memory</code> 能给出注入全文。</p>
+        </div>
+        <p>这份记录里有三处值得细看。<strong>其一</strong>，第一问的回答以「结论：」开头——这不是 <code>deepseek-chat</code> 的默认习惯，而是那份 155 字符的 AGENT.md 调教出来的行为；<code>✦</code> 行确认了注入时机正是首次提问。<strong>其二</strong>，模型第二次作答（终端上的第三次交互——中间的 <code>/memory</code> 是本地命令，不算模型的一轮）时的修改动作真实落盘了。运行后核实磁盘：<code>notes.js</code> 的 <code>removeNote</code> 前新增了如下注释（其余内容逐字未动），注释为中文，与「代码约定」一致：</p>
+        <figure class="code-block" data-lang="js">
+          <figcaption class="code-head">
+            <span class="code-file">notes.js（真实运行产物：模型新增的函数头注释，非快照代码）</span>
+            <span class="code-lang">js</span>
+          </figcaption>
+          <pre><code>/**
+ * 根据序号删除一条笔记。
+ *
+ * @param {number} index - 笔记序号（从 1 开始），必须 &gt;= 1 且 &lt;= 当前笔记总数
+ * @returns {void} 序号越界时会打印提示信息，不执行删除
+ */</code></pre>
+        </figure>
+        <p>不过对这条证据要诚实：对话本身就是中文语境，模型本来就倾向写中文注释，它的证据强度弱于「结论：」前缀——评估行为调教的效果时，要挑那些「不调教就大概率不会出现」的指标。<strong>其三</strong>，也是最有教学价值的一处：<strong>模型第二次作答没有「结论：」前缀</strong>。同一个会话、同一份 system prompt，第一问如约遵守的约定，到这次简短汇报就被忽略了。我们没有剪掉这个「瑕疵」，因为它正是 2.2 节论点的现场实证——prompt 指令是概率性的君子约定，大概率生效、小概率被忽略，且被忽略时不会有任何报错。想让「第一行必须是结论」变成 100% 的硬保证？那得靠代码去校验和兜底，而不是把措辞写得更严厉——这条路第 06 章走给你看。</p>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道用对比实验亲手验证「分节」的价值，第二道把项目记忆用到你自己的真实项目上，第三道触发截断、观察系统的诚实反馈。</p>
+
+        <details class="exercise">
+          <summary>练习 4-1：删掉「回答风格」节，做一次严格的对比实验</summary>
+          <div class="exercise-body">
+            <p>把 <code>prompts.ts</code> 里的「回答风格」节从组装中移除（STYLE 常量可以留着不动），按「改一处 → 重启 → 同一问题」的流程对比前后行为：先在<strong>未改动</strong>的快照里问「这个项目的入口文件是哪个，它做了什么？」并保存回答；改动后重启，问<strong>同一个问题</strong>，对比两次回答的语言与详略。为了对抗模型的随机性，每种配置建议问 2~3 次看趋势。做完记得改回来。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>改动只有一行——从 <code>buildSystemPrompt</code> 的数组里删掉「回答风格」那个元素：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">prompts.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>export function buildSystemPrompt(): string {
+  return [
+    IDENTITY,
+    `## 工具使用原则\n${TOOL_PRINCIPLES}`,
+    `## 安全约束\n${SAFETY}`,
+    // `## 回答风格\n${STYLE}`,   // ← 练习 4-1：临时移除这一节
+  ].join("\n\n");
+}</code></pre>
+                </figure>
+                <p>预期观察：失去「用中文回答，保持简洁」后，回答通常明显<strong>变长</strong>（更多铺垫、更多罗列）；语言方面，中文提问大概率仍得到中文回答（对话语境的引力），但在英文注释为主的项目里追问代码细节时，出现英文或中英混杂的概率上升。如果你两次回答几乎没差别——这本身就是有价值的观察：说明该行为主要由对话语境而非这一节支撑着。</p>
+                <p>比结论更重要的是方法，把它沉淀为你的<strong>对比实验模板</strong>：① 固定基线问题；② 一次只改一个变量（一节 prompt、一条约定）；③ 重启使改动生效；④ 每种配置多次采样、比趋势不比单次。模型行为的一切调教，都应当用这套流程验证，而不是「感觉变好了」。顺带一提：把数组元素注释掉后 STYLE 常量处于「定义了但没使用」状态，快照的 tsconfig 没有开 <code>noUnusedLocals</code>，<code>npm run typecheck</code> 不会因此报错。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 4-2：给你自己的真实项目写一份 AGENT.md</summary>
+          <div class="exercise-body">
+            <p>挑一个你日常在维护的真实项目，为它写一份 AGENT.md，然后在那个目录里启动 miniharness（参考第 02 章 5.3 节末尾的做法：把快照拷到项目旁边，或直接在项目目录里运行快照的 <code>main.ts</code>），用三步验证记忆生效：<code>✦</code> 行的字符数符合预期 → <code>/memory</code> 内容正确 → 问一个能暴露约定的问题。难点不在操作，在取舍：<strong>什么值得写进记忆？</strong></p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>结构上建议沿用快照示例的三到四节，一份参考骨架（按你的项目实情增删）：</p>
+                <figure class="code-block" data-lang="text">
+                  <figcaption class="code-head">
+                    <span class="code-file">AGENT.md（参考骨架，非快照代码）</span>
+                    <span class="code-lang">text</span>
+                  </figcaption>
+                  <pre><code># 项目记忆
+
+## 项目背景
+- 一句话说清这是什么项目、入口文件在哪、用什么技术栈。
+
+## 回答约定
+- 回答的语言、格式偏好（如：先结论后展开）。
+
+## 代码约定
+- 注释语言、命名风格、禁止引入新依赖等硬性偏好。
+- 跑测试 / 构建的命令（模型会用 run_command 执行它们）。
+
+## 已知的坑
+- 项目里容易踩的雷（如：某目录是生成物，不要手改）。</code></pre>
+                </figure>
+                <p><strong>值得写</strong>的判断标准，三条同时满足：① 每次会话你都想重复交代（不写就得每次说）；② 稳定不变（下周还成立）；③ 一句话说得清。典型例子：入口在哪、测试命令、注释语言、「X 目录是生成物别改」。</p>
+                <p><strong>不值得写</strong>的反面清单：易变信息（当前任务、临时分支——那是对话内容，不是准则）；长文档全文（编码规范手册、API 文档——写一条<strong>指针</strong>代替：「改样式前先 read_file 读 docs/style-guide.md」，让模型按需取用，而不是每轮白付常驻 token）；模型本来就会做对的事（「写代码要正确」这类废话，纯属浪费字符）。</p>
+                <p>写完自查一遍 2.4 节的账：这份文件的每个字符都会在每轮请求里计费——每一条都问一句「它配得上常驻 system prompt 吗？」。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 4-3：造一份超长 AGENT.md，观察截断的全链路反馈</summary>
+          <div class="exercise-body">
+            <p>人为制造一份超过 8,000 字符的 AGENT.md——并且<strong>故意把一条重要约定放在文件末尾</strong>（比如「结论：」前缀那条）。重启提问，回答三个问题：① <code>✦</code> 行的措辞和平时有什么不同？② <code>/memory</code> 输出的末尾多了什么？③ 放在文件末尾的那条约定还生效吗？为什么？（做完记得恢复原来的 AGENT.md。）</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>快速造文件的小脚本（放进快照目录运行 <code>node make-long-memory.mjs</code>；会覆盖当前目录的 AGENT.md，先备份原文件）：</p>
+                <figure class="code-block" data-lang="js">
+                  <figcaption class="code-head">
+                    <span class="code-file">make-long-memory.mjs（练习答案，非快照代码）</span>
+                    <span class="code-lang">js</span>
+                  </figcaption>
+                  <pre><code>// 生成一份超长 AGENT.md：约 9000 字符的占位内容 + 一条压在末尾的重要约定
+import { writeFileSync } from "node:fs";
+const filler = "这是占位内容，用来把记忆文件撑过注入上限。".repeat(430);
+const tail = "\n\n## 回答约定\n\n- 回答任何问题时，第一行先以「结论：」开头给出一句话结论。\n";
+writeFileSync("AGENT.md", `# 项目记忆\n\n${filler}${tail}`);
+console.log("已生成超长 AGENT.md");</code></pre>
+                </figure>
+                <p>三问的答案，对照 4.6 节的代码逐条印证：</p>
+                <ul>
+                  <li>① <code>✦</code> 行从「（N 字符）」变成「（原 N 字符，已截断至 8000）」——提示行如实报出截断，不谎报「全量注入」；</li>
+                  <li>② <code>/memory</code> 输出的记忆末尾出现「…（AGENT.md 过长已截断，原始长度 N 字符）」——这行说明同样注入给了模型，让它知道自己看到的不是全文；</li>
+                  <li>③ <strong>不生效</strong>。截断是 <code>slice(0, MAX_MEMORY_CHARS)</code>——保头弃尾，压在 8,000 字符之后的「回答约定」根本没进 system prompt，模型从未见过它。第一行自然不会有「结论：」前缀。</li>
+                </ul>
+                <p>两条实践推论：<strong>重要约定写在文件前面</strong>（即便永远不该指望截断兜底）；更根本的是，逼近上限本身就是坏信号——按练习 4-2 的标准精简，把长内容指针化。你也可以顺手把 <code>MAX_MEMORY_CHARS</code> 改大再跑一次，感受一下「上限画在哪」是一个可以被推翻重画的工程决策——只是别忘了 2.4 节那笔每轮计费的账。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：改了 AGENT.md，行为没变化</p>
+          <p>症状：会话开着，改了 AGENT.md 里的约定，继续提问发现模型还按旧约定行事（或新约定不生效）。原因：<code>session_start</code> 只在首次提问前执行一次（4.9 节），运行中改文件不会被重读——本框架的稳定口径就是<strong>重启生效</strong>，不做热重载（3.4 节）。排查法：先 <code>/memory</code>——它显示的是本会话注入时刻的快照（4.7 节），如果显示的还是旧内容，说明改动确实没进模型眼里；<code>exit</code> 后重启即可。养成习惯：改记忆 → 重启 → <code>/memory</code> 核对，三步一气呵成。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：一启动就 /memory，显示「尚未加载」</p>
+          <p>症状：<code>npm start</code> 后第一件事就是 <code>/memory</code>，得到「项目记忆尚未加载：AGENT.md 在你第一次向模型提问时才读取」。这不是 bug——<code>session_start</code> 切点长在 <code>agent.run()</code> 的开头（4.9 节），而 <code>/memory</code> 是本地 REPL 命令、不经过 Agent，所以启动后没提过问时钩子确实还没跑。随便问一个问题（看到 <code>✦</code> 行）再 <code>/memory</code>，就是第三态了。这个「反直觉」被刻意保留下来，因为它是切点时机最直接的体验：hook 挂在 agent loop 上，而不是挂在进程启动上。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：根级新文件忘加 tsconfig include，typecheck 静默漏检</p>
+          <p>症状：<code>npm run typecheck</code> 一路绿灯，运行时却在新文件里炸出类型对不上的错误。原因：<code>tsc</code> 只检查 <code>include</code> 覆盖的文件——<code>kernel</code>、<code>extensions</code> 是目录（新增文件自动纳入），而 <code>prompts.ts</code> 这样的根级散文件必须逐个列名；漏了它，<code>tsc</code> 对它<strong>视而不见</strong>，而 <code>tsx</code> 运行时不做类型检查、照样执行。最阴险的地方在于「绿灯」给了你虚假的安全感。本章快照制作时真实踩过这个坑（<code>prompts.ts</code> 最初漏加，审校时才发现）。对策：新增根级 <code>.ts</code> 文件时同步补 <code>include</code>；不放心就故意在新文件里写个类型错误，看 typecheck 是否报——不报就是没覆盖到。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：把整份长文档塞进 AGENT.md</p>
+          <p>症状：把编码规范手册、API 文档全文贴进 AGENT.md，然后要么发现 token 消耗暴涨，要么发现文档后半段的约定「不生效」。两个原因叠加：记忆常驻 system prompt、每轮全量计费（2.4 节）；超过 8,000 字符保头弃尾截断（4.6 节），后半段根本没注入。对策：记忆里只放「每次都要交代的、稳定的、一句话说得清的」约定；长内容写成指针（「改样式前先读 docs/style-guide.md」），让模型用 read_file 按需取——按需读一次的成本，远低于每轮常驻。这也是 Claude Code 社区对 CLAUDE.md 的通行建议：保持精炼，像维护代码一样定期修剪。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 5：把 system prompt 当成 100% 生效的开关</p>
+          <p>症状：在 prompt 里写了「必须 X」「绝不 Y」，多数时候好好的，偶尔一次被无视——而且没有任何报错提示你「约定被违反了」。这不是你措辞不够严厉，而是机制天花板：prompt 指令改变的是概率分布，不是执行路径（2.2 节），本章真实运行记录里第三轮丢掉「结论：」前缀就是活例。对策分两层：行为倾向层面，接受概率、用对比实验把「大概率」调得更高；关键约束层面（不能删库、不能外发数据），绝不能只靠 prompt——用代码在 <code>before_tool</code> 这类切点上做确定性拦截，这正是第 06 章权限层的主题。一句话记住：<strong>prompt 负责提高概率，机制负责兜底</strong>。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="在 Anthropic Messages API 语义里，system 是与 messages 并列的请求顶层参数（ChatRequest.system）；消息角色只有 user 与 assistant。OpenAI 兼容端点才把它作为消息列表的第一条 role:&quot;system&quot; 消息——这层差异由 llm.ts 适配层抹平。且由于 API 无状态，它每一轮请求都要原样重发。">
+          <p class="quiz-q">1. 在我们的内部标准（Anthropic Messages API 语义）里，system prompt 位于请求的什么位置？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 与 messages 并列的请求顶层参数，每轮请求都携带</button></li>
+            <li><button type="button" class="quiz-option">B. messages 数组的第一条，role 为 "system"</button></li>
+            <li><button type="button" class="quiz-option">C. 只在会话的第一次请求里发送一次，服务端会记住</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="session_start 切点位于 agent.run() 开头、由 started 字段保证只在首次提问前执行一次；运行中修改文件不会被重读，重启程序才会重新读取——本框架明确不做热重载。/memory 显示的也是注入时刻的快照，正好用来验证这一点。">
+          <p class="quiz-q">2. 会话进行中修改了 AGENT.md，新内容何时生效？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 立即生效——文件被监听着</button></li>
+            <li><button type="button" class="quiz-option">B. 下一次提问时生效——每轮请求前都会重读文件</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 重启程序后才生效——session_start 只在首次提问前执行一次</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="memory 只用了 ch03 就定稿的公开注册口：registerHook(&quot;session_start&quot;) 注入记忆、registerCommand(&quot;memory&quot;) 提供查看入口。session_start 切点在设计时就承诺了「向 system prompt 追加内容」的能力，memory 是它的第一个生产用户——kernel 四文件与 v0.2 逐字节一致。">
+          <p class="quiz-q">3. memory 扩展为什么能做到零内核改动？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 它直接修改了 Agent 类的 system 字段</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 它只用了 ch03 预留的注册口：session_start 钩子注入记忆，registerCommand 提供 /memory</button></li>
+            <li><button type="button" class="quiz-option">C. 内核为 memory 专门开了一个特例分支</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="记忆注入 system prompt 后常驻其中，本会话每一轮请求都全量携带、按输入 token 计费——8000 字符上限与内核工具结果的截断同一思路：任何要进上下文的内容都得有上限。这不是 API 的限制，而是本扩展自设的止损线。">
+          <p class="quiz-q">4. memory 扩展为什么要给注入内容设 8,000 字符上限？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 记忆常驻 system prompt，每轮请求都全量携带并计费——必须有止损线</button></li>
+            <li><button type="button" class="quiz-option">B. API 规定 system prompt 不能超过 8,000 字符</button></li>
+            <li><button type="button" class="quiz-option">C. Markdown 文件超过 8,000 字符就无法解析</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="prompt 指令改变的是模型输出的概率分布，不是执行路径——大概率遵守、小概率被忽略，且违反时没有任何报错。本章真实运行记录里模型第二次作答丢「结论：」前缀就是实证。关键约束要用代码在 before_tool 等切点做确定性拦截，即第 06 章的权限层。">
+          <p class="quiz-q">5. 在 AGENT.md 里写了「不要删除任何文件」，模型就一定不会删文件了吗？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 一定不会——记忆注入了 system prompt，具有强制力</button></li>
+            <li><button type="button" class="quiz-option">B. 只要把这条约定放在文件最前面，就一定不会</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 不一定——这是概率性的君子约定，确定性拦截要靠第 06 章的权限机制</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch04 快照在本机跑通：看到 ✦ 记忆加载行，回答出现 AGENT.md 约定的行为（如「结论：」前缀），/memory 能查看注入全文</span></label></li>
+          <li><label><input type="checkbox"> <span>完成了至少一次对比实验：改一处（一节 prompt 或一条约定）→ 重启 → 同一问题对比行为差异</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出 system prompt 四节各管什么行为，想改某类行为知道该动哪一节</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释「修改 AGENT.md 要重启才生效」的原因（session_start 只在首次提问前执行一次），并会用 /memory 验证</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出记忆常驻 system prompt 的计费含义，以及 8,000 字符截断「保头弃尾」的推论</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释 prompt 指令为什么是「君子约定」、举出本章的实证，并说出硬约束在哪一章</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/system-prompts" target="_blank" rel="noopener">Anthropic《Giving Claude a role with a system prompt》</a> —— 官方的 system prompt 使用指南：为什么角色设定放 system 而不是 user，以及它对输出质量的实测影响。</li>
+          <li><a href="https://www.anthropic.com/engineering/claude-code-best-practices" target="_blank" rel="noopener">Anthropic《Claude Code: Best practices for agentic coding》</a> —— 官方工程博客里关于 CLAUDE.md 的实战建议（写什么、怎么修剪、如何当作提示词来迭代调优），与本章 AGENT.md 的方法论一脉相承。</li>
+          <li><a href="https://code.claude.com/docs/en/memory" target="_blank" rel="noopener">Claude Code memory 官方文档</a> —— 成熟形态的项目记忆长什么样：多级记忆文件的查找与合并、@ 导入、# 快速追加。对照 3.5 节的表格阅读，看清「单文件版」到「产品版」的距离。</li>
+          <li><a href="https://agents.md" target="_blank" rel="noopener">AGENTS.md 规范</a> —— 社区把「项目记忆文件」沉淀成的跨工具开放规范。读一读它的动机部分，你会发现与本章 memory 扩展的设计动机高度重合。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 05 章《上下文工程》。本章给 system prompt 添了常驻内容，而第 02 章埋下的那颗雷还没拆：messages 数组只增不减，每轮全量发送，长任务的 token 消耗一路上涨，直到撑爆上下文窗口。下一章直面这个问题——token 预算的度量、对话历史的自动压缩（<code>before_request</code> 切点终于登场），以及 prompt caching 如何把「每轮开头一模一样」的 system prompt 从成本变成红利。到时你会发现，本章「记忆常驻且稳定前置」的设计，在缓存面前是一步先手棋。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

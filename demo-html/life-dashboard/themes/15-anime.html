@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>赛璐璐 · 我的房间</title>
+<style>
+  :root{--bg:#aee7ff;--ink:#24304e;--red:#ff5f6d;--yellow:#ffd166;--purple:#8b5cf6}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:linear-gradient(180deg,#8ed6ff,#aee7ff 42%,#ffe8c9);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC",sans-serif;min-height:100vh;overflow-x:hidden}
+  .cloud{position:fixed;width:120px;height:38px;background:#fff;border-radius:30px;opacity:.85;z-index:0}
+  .cloud::before,.cloud::after{content:"";position:absolute;background:#fff;border-radius:50%}
+  .cloud::before{width:44px;height:44px;top:-20px;left:18px}.cloud::after{width:32px;height:32px;top:-12px;right:16px}
+  .cl1{top:6%;left:6%;animation:drift 26s linear infinite}.cl2{top:16%;left:55%;animation:drift 34s linear infinite reverse}.cl3{top:4%;left:76%;animation:drift 40s linear infinite}
+  @keyframes drift{from{transform:translateX(-20px)}to{transform:translateX(calc(100vw + 40px))}}
+  .speedlines{position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.16;background:repeating-linear-gradient(90deg,transparent 0 40px,rgba(36,48,78,.5) 40px 42px,transparent 42px 80px)}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{position:relative;z-index:1;max-width:900px;margin:0 auto;padding:34px 24px 56px}
+
+  /* 唤醒：星星转转 + 角色入场 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#8ed6ff,#aee7ff 55%,#ffe8c9);transition:opacity .5s,visibility .5s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-inner{text-align:center}
+  .wake-star{display:inline-block;font-size:44px;animation:spin 3s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .wake-title{display:inline-block;font-size:36px;font-weight:900;color:#fff;background:linear-gradient(180deg,var(--red),#ff8e53);-webkit-text-stroke:2px var(--ink);paint-order:stroke fill;text-shadow:4px 4px 0 var(--ink);padding:4px 24px;border-radius:14px;margin-top:12px;transform:rotate(-1deg);box-shadow:6px 6px 0 rgba(36,48,78,.85);animation:drop .7s cubic-bezier(.2,2,.4,1) both}
+  @keyframes drop{from{transform:translateY(-40px) rotate(-1deg);opacity:0}to{transform:none;opacity:1}}
+  .wake-sub{margin-top:16px;font-size:12px;font-weight:800;letter-spacing:3px;color:#556}
+  #wakeBtn{margin-top:28px;border:3px solid var(--ink);border-radius:999px;background:#fff;font-weight:800;font-size:14px;padding:11px 36px;cursor:pointer;box-shadow:4px 4px 0 var(--ink);transition:all .15s}
+  #wakeBtn:hover{transform:translateY(-3px)}
+
+  header{margin-bottom:20px}
+  .hello h1{font-size:28px;font-weight:900;color:#fff;background:linear-gradient(180deg,var(--red),#ff8e53);-webkit-text-stroke:1.5px var(--ink);paint-order:stroke fill;display:inline-block;padding:3px 16px;border-radius:12px;text-shadow:3px 3px 0 var(--ink)}
+  .hello .sub{margin-top:8px;font-size:12px;font-weight:800;color:#556}
+  .resident{display:flex;align-items:center;gap:14px;margin-bottom:24px;background:rgba(255,255,255,.9);border:3px solid var(--ink);border-radius:16px;padding:12px 16px;font-size:12.5px;font-weight:700;box-shadow:5px 5px 0 rgba(36,48,78,.8)}
+  .resident .w-temp{font-size:20px;color:var(--purple)}
+  .resident .r-text{flex:1;text-align:right;color:#556}
+  .resident .r-text b{color:var(--red)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:20px}
+  .tile{position:relative;background:rgba(255,255,255,.92);border:3px solid var(--ink);border-radius:16px;padding:20px 12px 16px;text-align:center;cursor:pointer;box-shadow:5px 5px 0 rgba(36,48,78,.8);transition:all .15s}
+  .tile:hover{transform:rotate(-.6deg) scale(1.02)}
+  .tile .badge{position:absolute;top:-11px;left:10px;background:var(--red);color:#fff;border:2px solid var(--ink);border-radius:999px;padding:1px 10px;font-size:10px;font-weight:900}
+  .tile .ic{width:40px;height:40px;margin:4px auto 9px}
+  .tile .t-name{font-size:14.5px;font-weight:900}
+  .tile .t-name::before{content:"☆ ";color:var(--purple)}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;font-weight:700;color:#556}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:8px;right:8px;background:var(--yellow);border:2px solid var(--ink);font-size:10px;font-weight:900;padding:2px 7px;border-radius:999px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{background:#ccc;text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .3s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .page-head h2{font-size:22px;font-weight:900}
+  .back{border:3px solid var(--ink);background:var(--purple);color:#fff;font-weight:800;font-size:12px;padding:7px 18px;border-radius:999px;cursor:pointer;box-shadow:3px 3px 0 var(--ink)}
+  .back:hover{transform:translateY(-2px)}
+  .card{background:rgba(255,255,255,.92);border:3px solid var(--ink);border-radius:16px;padding:18px;box-shadow:5px 5px 0 rgba(36,48,78,.8)}
+  .amount{font-size:36px;font-weight:900;color:var(--purple)}
+  .amount small{font-size:12px;color:#556;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:2px dotted var(--ink);font-size:13px;font-weight:700}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;letter-spacing:2px;color:var(--red);font-weight:900;margin-bottom:9px}
+  .note{margin-top:13px;font-size:12px;font-weight:700;color:#556}
+  footer{margin-top:40px;text-align:center;font-size:12px;font-weight:800;color:#556}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="cloud cl1"></div><div class="cloud cl2"></div><div class="cloud cl3"></div>
+<div class="speedlines"></div>
+<div class="wrap">
+  <div id="wake">
+    <div class="wake-inner">
+      <div class="wake-star">✨</div>
+      <div class="wake-title">我的房间</div>
+      <div class="wake-sub">情报部 · 今日放送</div>
+      <br><button id="wakeBtn">开场！</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><div><h1 id="g">早上好!</h1><div class="sub" id="dl"></div></div></header>
+    <section class="resident"><span class="w-temp">26°</span><span>上海·多云</span><span class="r-text">记录第 <b>12</b> 天，元气满满</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>赛璐璐 · 主题 15 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map((p,i)=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">S</button><span class="badge">${["生活","运动","微醺","治愈","开发"][i%5]}</span><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .6s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好")+"!";document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

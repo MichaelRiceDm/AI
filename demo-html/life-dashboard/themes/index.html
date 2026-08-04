@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的房间 · 主题库</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#f6f8fb;color:#1c2430;font-family:"PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh}
+  .wrap{max-width:1000px;margin:0 auto;padding:44px 24px 70px}
+  header{text-align:center;margin-bottom:40px}
+  header h1{font-size:34px;font-weight:800;letter-spacing:2px}
+  header p{margin-top:10px;font-size:13px;color:#8a93a3}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+  a.card{display:block;background:#fff;border:1px solid #e4e7ec;border-radius:16px;padding:20px;text-decoration:none;color:inherit;transition:all .16s}
+  a.card:hover{transform:translateY(-4px);box-shadow:0 14px 30px rgba(40,60,90,.1);border-color:#1c2430}
+  .num{font-size:11px;letter-spacing:2px;color:#8a93a3;font-family:Consolas,monospace}
+  .name{font-size:17px;font-weight:700;margin:10px 0 6px}
+  .desc{font-size:12px;color:#8a93a3;line-height:1.7;min-height:40px}
+  .wake{font-size:11px;color:#5b8def;margin-top:8px;border-top:1px solid #eef0f4;padding-top:8px}
+  .wake b{color:#1c2430}
+  footer{margin-top:44px;text-align:center;font-size:12px;color:#8a93a3}
+  footer a{color:#1c2430}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>我的房间 · 主题库</h1>
+    <p>20+1 种风格，每种都有专属的唤醒方式。点开试试。</p>
+  </header>
+  <div class="grid" id="grid"></div>
+  <footer><a href="../../index.html">← 返回演示总目录</a></footer>
+</div>
+<script>
+const T=[
+  {f:"default.html",n:"默认简约",d:"米白 + 炭黑 + 陶土橙，完整默认模板",w:"涟漪扩散 · 轻触唤醒"},
+  {f:"01-neon.html",n:"霓虹矩阵",d:"紫青霓虹，故障扫描线",w:"故障字 · ACCESS"},
+  {f:"02-terminal.html",n:"深绿终端",d:"黑客命令行，等宽绿字",w:"boot 日志逐行打印 · login"},
+  {f:"03-hud.html",n:"全息 HUD",d:"科幻抬头显示，线框面板",w:"雷达扫描 · ESTABLISH UPLINK"},
+  {f:"04-glass.html",n:"琉璃拟态",d:"毛玻璃，柔和渐变",w:"玻璃卡从模糊到清晰浮现"},
+  {f:"05-minimal.html",n:"留白极简",d:"黑白灰，超大留白",w:"黑点呼吸 · 涟漪扩散"},
+  {f:"06-pixel.html",n:"8-bit 像素",d:"红白机色板，像素块",w:"PRESS START"},
+  {f:"07-vaporwave.html",n:"蒸汽波",d:"粉紫渐变，复古磁带",w:"磁带转动 · PLAY"},
+  {f:"08-comic.html",n:"漫画冲击",d:"粗描边，对话气泡",w:"POW! 爆炸开场"},
+  {f:"09-magazine.html",n:"杂志编辑",d:"衬线大字，专栏排版",w:"书页翻开 · OPEN ISSUE"},
+  {f:"10-newspaper.html",n:"复古报纸",d:"米黄纸纹，老刊头",w:"报纸展开 · 阅报"},
+  {f:"11-sketchbook.html",n:"手绘草稿",d:"铅笔线条，纸上批注",w:"草图翻页"},
+  {f:"12-popart.html",n:"波普浪潮",d:"高饱和撞色，半调网点",w:"BANG! 爆点开场"},
+  {f:"13-cartridge.html",n:"卡带时代",d:"游戏卡带，CRT 纹路",w:"卡带插入 · INSERT"},
+  {f:"14-retroos.html",n:"旧式桌面",d:"Windows 98 窗口",w:"系统启动 · 确定"},
+  {f:"15-anime.html",n:"赛璐璐",d:"日系动画，速度线",w:"星星转动 · 角色入场"},
+  {f:"16-swiss.html",n:"瑞士网格",d:"红黑国际主义排版",w:"四格切入 · ENTER"},
+  {f:"17-japan.html",n:"和风杂志",d:"竖排文字，浮世绘",w:"和扇展开 · 開卷"},
+  {f:"18-inkwash.html",n:"水墨丹青",d:"墨色晕染，朱砂印章",w:"墨晕开卷 · 展卷"},
+  {f:"19-gothic.html",n:"暗夜哥特",d:"黑金烛火，神秘花体",w:"烛火渐明 · 点亮"},
+  {f:"20-nature.html",n:"自然生长",d:"苔绿暖沙，有机曲线",w:"种子破土 · 浇灌今天"},
+];
+document.getElementById("grid").innerHTML=T.map(t=>`
+  <a class="card" href="${t.f}">
+    <div class="num">${t.f.split(".")[0].toUpperCase()}</div>
+    <div class="name">${t.n}</div>
+    <div class="desc">${t.d}</div>
+    <div class="wake"><b>唤醒</b> · ${t.w}</div>
+  </a>`).join("");
+</script>
+</body>
+</html>

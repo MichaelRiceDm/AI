@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch08 MCP 与外部集成 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch08-mcp" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">进阶篇 · ch08 · miniharness v0.7</p>
+          <h1>MCP 与外部集成</h1>
+          <p class="chapter-meta">本章产出：extensions/mcp（官方 <code>@modelcontextprotocol/sdk</code> 接入真实 MCP server，运行时动态发现与注册外部工具）＝ miniharness v0.7（快照 code/ch08-v0.7）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于第 07 章</p>
+          <p>本章快照的 <code>kernel/</code> 四文件、<code>extensions/file-tools/</code>、<code>extensions/memory/</code>、<code>extensions/context/</code>、<code>extensions/permissions/</code>、<code>extensions/subagent/</code>、<code>prompts.ts</code>，同<a href="ch07-subagent.html">第 07 章《规划与 Subagent》</a>的 v0.6 快照<strong>逐字节一致</strong>——权限确认机制、待办清单与只读子 Agent 编排在那两章已有完整拆解，本章不再重复。本章新增的一切集中在一个新目录：<code>extensions/mcp/</code>（两个文件，共 230 行），加上 <code>main.ts</code> 的接线改动、以及本章唯一课程级别的转折——<code>package.json</code> 第一次出现非空的 <code>dependencies</code>。</p>
+        </div>
+
+        <p>第 07 章结尾预告过这句话：「下一章要处理的是怎么把外部世界的能力接进来——标准协议、生态接入、自定义 hooks」。现在轮到兑现。从第 01 章到第 07 章，miniharness 的 <code>package.json</code> 里 <code>dependencies</code> 字段始终是空对象 <code>{}</code>——内核与全部扩展手写、零第三方运行时包，是贯穿全书前七章的一条硬约束（课程设计文档新增的 <strong>D21 决策</strong>把这条此前只体现在各章快照里、从未正式写进决策表的隐含约定，正式记录了下来）。</p>
+        <p>本章要打破这条约定——但只打破这一次：MCP（Model Context Protocol）不是 miniharness 自己发明的教学概念，而是一个有官方规范、有真实生态的外部标准协议，手写重新实现一遍协议握手，只会做出一个不兼容任何真实 server 的「miniharness 方言」。这是<strong>全课程第一个、也是唯一计划内的运行时依赖</strong>，具体理由 3.1 节会展开讲。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：学会用官方 <code>@modelcontextprotocol/sdk</code> 连接一个真实的 MCP server，把它运行时才知道的工具集合动态发现、动态注册进 miniharness，并理解这与前七章「编译期手写注册」相比，本质上改变了什么、又没有改变什么。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch08-v0.7</code>：完整走一遍「启动时真实连接 MCP server → 发现并动态注册 14 个远程工具 → 调用 MCP 工具读取/写入沙箱目录 → <code>/mcp</code> 查看会话统计」这条链路；</li>
+          <li>能说清为什么本章要引入 <code>@modelcontextprotocol/sdk</code> 这个运行时依赖、这个决定为什么被称为「全课程唯一例外」（D21）而不是一次随意破例；</li>
+          <li>能说清「运行时动态注册」与前七章「编译期手写注册」的区别，以及 <code>kernel/extensions.ts</code> 里 <code>register</code> 允许返回 <code>Promise</code>、<code>kernel/tools.ts</code> 里「每次现取工具定义而非缓存」这两处第 03 章就埋下的伏笔，本章是如何第一次被真正用上的；</li>
+          <li>能说清 <code>mcp__&lt;serverName&gt;__&lt;toolName&gt;</code> 命名规则解决的真实问题（工具名冲突），以及 <code>before_tool</code>/<code>after_tool</code> 钩子在本章的具体应用——只打标签、只做统计，不参与裁决；</li>
+          <li>能说清 MCP 工具第一次调用为什么也会触发人工确认——这是第 06 章 permissions 与陌生新工具交互的自然结果，不是本章专门加的特殊处理；</li>
+          <li>能说清 MCP server 的沙箱隔离（<code>mcp-sandbox/</code> 目录限定）与子进程生命周期管理（<code>closeAllMcpConnections</code> 何时会被调用、何时不会）这两处安全与工程取舍。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 MCP 是什么，解决的是什么问题</h3>
+        <p>MCP（Model Context Protocol，模型上下文协议）是一个开放标准，规定了「一个 AI 应用（客户端）怎样发现并调用外部工具、资源」的通用协议：消息格式是 JSON-RPC 2.0（一套用 JSON 表达「调用哪个方法、带什么参数、要什么结果」的通用消息约定，不是本章要考的重点，知道这四个字对应的是"消息长什么样"这件事即可），通信可以走 stdio（本章用的方式：把 server 当子进程拉起，用标准输入输出通信）、也可以走基于 HTTP 的 transport；连接建立时有一次能力协商（capability negotiation）的握手，之后客户端可以用 <code>tools/list</code> 请求问 server「你有哪些工具」，用 <code>tools/call</code> 请求真正调用某个工具。它要解决的问题很实际：在 MCP 出现之前，每接入一个新的外部系统（文件系统、数据库、浏览器、各种 SaaS），Agent 开发者都要为它单独写一套「怎么发现能力、怎么调用」的胶水代码；有了这个共同协议，一个 server 只需要实现一次 MCP，就能被任何支持 MCP 的客户端使用——这也是 MCP 常被类比为「AI 应用的 USB-C」的原因：接口统一了，插头和插座才能互换。miniharness 只用到了 MCP 里最基础的 <strong>tools</strong> 这一个能力类别（协议里还定义了 resources、prompts 等能力，本章不涉及）。</p>
+
+        <h3>2.2 静态注册 vs 动态注册：本章真正改变了什么</h3>
+        <p>前七章的每一个工具——<code>read_file</code>、<code>write_file</code>、<code>write_todos</code>……——都是<strong>手写注册</strong>的：工具名、<code>description</code>、参数 <code>input_schema</code> 在源码里写死，写代码的人就是最终决定「模型能看到什么工具」的人，这份定义在<strong>编译期</strong>（甚至说，在写下这行代码的那一刻）就已经完全确定。本章的 MCP 工具走的是完全不同的路径：miniharness 并不知道、也不需要提前知道 <code>filesystem</code> 这个 MCP server 到底暴露了哪些工具——先用官方 SDK 的 <code>Client</code> 通过 stdio transport 真实连接上它，调用 <code>listTools()</code> 现取一份远程工具清单，再逐个改名注册成本地工具。这份工具定义要等到<strong>连接建立、握手完成的那一刻</strong>才第一次确定下来。</p>
+        <svg viewBox="0 0 960 320" role="img" aria-label="静态注册与动态注册对比：左侧是前七章的做法——工具的名字、描述、参数 schema 在源码里写死，扩展 register 时同步调用 api.registerTool 完成注册，工具集合在编译期就已确定；右侧是本章 mcp 扩展的做法——先用 connectStdio 拉起子进程完成协议握手，再调用 listTools 现取一份远程工具清单，逐个改名为 mcp__serverName__toolName 后同样调用 api.registerTool，工具集合要等连接建立的那一刻才知道">
+          <text class="diagram-text-dim" x="230" y="20" text-anchor="middle" font-size="12">编译期：手写注册（ch01~ch07 的做法）</text>
+          <text class="diagram-text-dim" x="730" y="20" text-anchor="middle" font-size="12">运行期：动态发现（本章 mcp 扩展的做法）</text>
+
+          <rect class="diagram-box" x="20" y="34" width="420" height="66" rx="10"/>
+          <text class="diagram-text" x="230" y="60" text-anchor="middle" font-size="13">源码里写死 ToolDef + run</text>
+          <text class="diagram-text-dim" x="230" y="80" text-anchor="middle" font-size="11">如 write_file、write_todos，name/description/schema 全硬编码</text>
+
+          <line class="diagram-line" x1="230" y1="100" x2="230" y2="130"/>
+          <polyline class="diagram-line" points="225,122 230,130 235,122" fill="none"/>
+
+          <rect class="diagram-box" x="20" y="132" width="420" height="60" rx="10"/>
+          <text class="diagram-text" x="230" y="158" text-anchor="middle" font-size="12.5">register(api) 同步调用 registerTool(def, run)</text>
+          <text class="diagram-text-dim" x="230" y="178" text-anchor="middle" font-size="11">扩展加载那一刻就注册完毕</text>
+
+          <line class="diagram-line" x1="230" y1="192" x2="230" y2="222"/>
+          <polyline class="diagram-line" points="225,214 230,222 235,214" fill="none"/>
+
+          <rect class="diagram-box" x="20" y="224" width="420" height="60" rx="10"/>
+          <text class="diagram-text" x="230" y="250" text-anchor="middle" font-size="13">工具集合编译期已确定</text>
+          <text class="diagram-text-dim" x="230" y="270" text-anchor="middle" font-size="11">写代码的人就是最终决定工具长什么样的人</text>
+
+          <rect class="diagram-box-accent" x="500" y="34" width="440" height="66" rx="10"/>
+          <text class="diagram-text" x="720" y="60" text-anchor="middle" font-size="13">connectStdio()：拉起子进程，完成协议握手</text>
+          <text class="diagram-text-dim" x="720" y="80" text-anchor="middle" font-size="11">client.connect(transport) 内部自动完成 initialize</text>
+
+          <line class="diagram-line" x1="720" y1="100" x2="720" y2="130"/>
+          <polyline class="diagram-line" points="715,122 720,130 725,122" fill="none"/>
+
+          <rect class="diagram-box-accent" x="500" y="132" width="440" height="60" rx="10"/>
+          <text class="diagram-text" x="720" y="158" text-anchor="middle" font-size="12.5">await conn.client.listTools()：现取远程工具清单</text>
+          <text class="diagram-text-dim" x="720" y="178" text-anchor="middle" font-size="11">运行时才知道 server 到底暴露了哪些工具</text>
+
+          <line class="diagram-line" x1="720" y1="192" x2="720" y2="222"/>
+          <polyline class="diagram-line" points="715,214 720,222 725,214" fill="none"/>
+
+          <rect class="diagram-box-accent" x="500" y="224" width="440" height="60" rx="10"/>
+          <text class="diagram-text" x="720" y="246" text-anchor="middle" font-size="12">改名 mcp__&lt;server&gt;__&lt;tool&gt; 后同样调用 registerTool</text>
+          <text class="diagram-text-dim" x="720" y="266" text-anchor="middle" font-size="11">连接建立的那一刻，工具集合才第一次确定下来</text>
+
+          <text class="diagram-text-dim" x="480" y="302" text-anchor="middle" font-size="11">两条路径殊途同归：最终都调用同一个 api.registerTool——区别只在于这份 ToolDef 是何时、如何被组装出来的</text>
+        </svg>
+        <p>值得强调「殊途同归」这四个字：动态发现出来的工具，最终仍然要被压成 <code>kernel/tools.ts</code> 认识的同一种 <code>ToolDef</code>（<code>name</code> + <code>description</code> + <code>input_schema</code>），走同一个 <code>registerTool</code> 入口。<code>kernel/</code> 四文件完全不知道、也不需要知道这份定义是手写出来的还是从远程现取来的——这正是「内核冻结、能力只从扩展长出来」这条第 03 章立下的规矩在本章的又一次兑现：连「运行时动态发现」这种听起来复杂得多的能力，也没有让内核多开一个洞。</p>
+
+        <h3>2.3 自定义 hooks 在 MCP 场景的应用：只打标签，不裁决</h3>
+        <p>内核冻结时定下的五个 hook 切点（<code>session_start</code>/<code>before_request</code>/<code>after_response</code>/<code>before_tool</code>/<code>after_tool</code>）本章不新增、也不需要新增——这是「复用已有机制」而不是「发明新机制」的具体例子。<code>mcp</code> 扩展只是给 <code>before_tool</code>/<code>after_tool</code> 添了一种新用法：区分「这次调用是本地工具还是 MCP 远程工具」，给 MCP 来源的调用打印一行转发提示、并计入 <code>/mcp</code> 命令能看到的会话统计。</p>
+        <p>这里有一个值得留意的「第一次」：<code>before_tool</code> 从第 06 章起就一直挂着 <code>permissions</code> 扩展的裁决钩子，本章是<strong>第一次有第二个扩展也挂在同一个切点上</strong>；<code>after_tool</code> 更进一步——它自第 03 章内核冻结时就已定义好签名，注释写着「第 09 章 trace 的落点之一」，但 ch04~ch07 四章都没有任何扩展真正调用过 <code>registerHook("after_tool", ...)</code>。<code>mcp</code> 扩展是<strong>全课程第一个真正用上 <code>after_tool</code> 这个切点的扩展</strong>——比计划中真正「主场」的第 09 章 trace 还要早一步。</p>
+        <svg viewBox="0 0 900 470" role="img" aria-label="before_tool 与 after_tool 在本章的执行顺序：一次工具调用触发 runBeforeTool，依次遍历 hooks.before_tool 数组；permissions 的钩子先注册、先执行，查 policy 规则表返回 allow/deny/confirm 裁决；mcp 的钩子后注册、后执行，只在允许通过之后打印转发提示，不返回值、不改变裁决；工具真正执行后，runAfterTool 依次遍历 hooks.after_tool 数组，mcp 的钩子把这次调用计入本地或 MCP 远程的统计次数——这是全课程第一次用到 after_tool 这个切点">
+          <text class="diagram-text-dim" x="450" y="18" text-anchor="middle" font-size="12">一次工具调用（本地工具或 MCP 工具的 tool_use）</text>
+
+          <rect class="diagram-box" x="230" y="32" width="440" height="50" rx="10"/>
+          <text class="diagram-text" x="450" y="62" text-anchor="middle" font-size="12.5">runBeforeTool(call)：依次遍历 hooks.before_tool 数组</text>
+
+          <line class="diagram-line" x1="450" y1="82" x2="450" y2="110"/>
+          <polyline class="diagram-line" points="445,102 450,110 455,102" fill="none"/>
+
+          <rect class="diagram-box" x="150" y="112" width="600" height="56" rx="10"/>
+          <text class="diagram-text" x="450" y="134" text-anchor="middle" font-size="13">① permissions 的钩子（ch06，先注册）</text>
+          <text class="diagram-text-dim" x="450" y="154" text-anchor="middle" font-size="11">查 policy.ts 规则表，返回 allow / deny / confirm 裁决</text>
+
+          <line class="diagram-line" x1="450" y1="168" x2="450" y2="196"/>
+          <polyline class="diagram-line" points="445,188 450,196 455,188" fill="none"/>
+
+          <rect class="diagram-box-accent" x="150" y="198" width="600" height="56" rx="10"/>
+          <text class="diagram-text" x="450" y="220" text-anchor="middle" font-size="13">② mcp 的钩子（ch08，后注册）</text>
+          <text class="diagram-text-dim" x="450" y="240" text-anchor="middle" font-size="11">若允许通过：只打印 ⇄ 转发提示；不返回值、不改变裁决</text>
+
+          <line class="diagram-line" x1="450" y1="254" x2="450" y2="282"/>
+          <polyline class="diagram-line" points="445,274 450,282 455,274" fill="none"/>
+
+          <rect class="diagram-box" x="230" y="284" width="440" height="44" rx="10"/>
+          <text class="diagram-text" x="450" y="311" text-anchor="middle" font-size="13">工具真正执行（仅当上面两道都放行）</text>
+
+          <line class="diagram-line" x1="450" y1="328" x2="450" y2="356"/>
+          <polyline class="diagram-line" points="445,348 450,356 455,348" fill="none"/>
+
+          <rect class="diagram-box-accent" x="150" y="358" width="600" height="60" rx="10"/>
+          <text class="diagram-text" x="450" y="382" text-anchor="middle" font-size="13">runAfterTool(call)：依次遍历 hooks.after_tool 数组</text>
+          <text class="diagram-text-dim" x="450" y="402" text-anchor="middle" font-size="11">目前只有 mcp 的钩子注册在这里：按是否命中 registry 计入 mcpCalls / localCalls</text>
+
+          <text class="diagram-text-dim" x="450" y="440" text-anchor="middle" font-size="11">main.ts 里 permissions 排在 mcp 前面加载，钩子按注册顺序执行——</text>
+          <text class="diagram-text-dim" x="450" y="458" text-anchor="middle" font-size="11">同一个切点上，两个扩展互不知情、各管各的事，谁都不需要覆盖谁</text>
+        </svg>
+        <p>真正的「允许/拒绝」裁决从头到尾只有 <code>permissions</code> 一家说了算——<code>mcp</code> 的钩子函数不返回任何值，效果等同于「没注册这个钩子」（回顾第 03 章 <code>runBeforeTool</code> 的语义：<code>if (!decision) continue;</code>），它唯一做的事是在允许通过之后，往终端打一行 <code>⇄ [MCP] 转发调用……</code> 的提示、并在 <code>after_tool</code> 阶段给统计数字加一。这正是 hook 机制「多个扩展各自独立观察/干预同一切点，互不覆盖」的设计初衷第一次在多扩展场景里被真正验证。</p>
+
+        <h3>2.4 与 ch06 permissions 的自然交互：陌生工具，一视同仁</h3>
+        <p><code>extensions/permissions/policy.ts</code> 本章<strong>一个字都没有改动</strong>，它的默认规则表 <code>defaultPolicy</code> 按工具名精确匹配，自然不认识 <code>mcp__filesystem__read_text_file</code>、<code>mcp__filesystem__write_file</code> 这些第 08 章才出现的新工具名。回顾第 06 章讲过的 <code>evaluatePolicy</code> 兜底逻辑——「全部规则都不命中时，默认转人工确认」——这与第 07 章 <code>write_todos</code>/<code>dispatch_subagent</code> 撞上同一条兜底规则是同一个故事。第 5 节的真实运行记录会看到：<strong>MCP 来源的每一次调用</strong>——不管是只读的 <code>list_directory</code> 还是会真实写盘的 <code>write_file</code>——第一次都会弹出确认提示。这不是本章刻意加的特殊处理，而是权限层对「不认识的新工具」一视同仁的正常表现：一个新接入的外部 server 到底会不会做危险操作，Harness 一开始完全不知道，「先问一下」正是稳妥的默认姿态。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么本章打破「零运行时依赖」传统——而且只打破这一次</h3>
+        <p>MCP 的协议细节——JSON-RPC 2.0 消息格式、stdio/HTTP 等多种 transport、初始化握手时的能力协商——都是<strong>协议本身的复杂度</strong>，不是本课程想教的东西：手写一遍等于重新发明一个不兼容任何真实生态的轮子，学到的还是「miniharness 自己的方言」，而不是「如何接入一个真实的外部标准」。这与前七章「手写是为了理解原理」的取舍方向正好相反——那里手写帮助理解，这里手写反而会<strong>妨碍</strong>理解。只有用官方 <code>@modelcontextprotocol/sdk</code>，才能演示一次真实、完整、协议正确的连接，让学员学到「如何对接真实生态」这件事本身。</p>
+        <p>引入范围刻意收得很窄——只有 <code>extensions/mcp/client.ts</code> 一个文件 <code>import</code> 了这个包：</p>
+        <figure class="code-block" data-lang="json" data-add="1-3">
+          <figcaption class="code-head">
+            <span class="code-file">package.json（节选）</span>
+            <span class="code-lang">json</span>
+          </figcaption>
+          <pre><code>  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-filesystem": "^2026.7.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }</code></pre>
+        </figure>
+        <p><code>kernel/</code> 四文件、其余五个扩展包一行代码都没有变化——这是「新能力只能从扩展长出来」这条第 03 章立下的规矩在本章的又一次兑现：<strong>运行时依赖是个例外，但「内核不为任何新能力开洞」不是例外</strong>。另外注意 <code>@modelcontextprotocol/server-filesystem</code> 放在 <code>devDependencies</code> 而不是 <code>dependencies</code>：它<strong>不是</strong>运行时依赖——<code>extensions/mcp/</code> 里没有任何一行代码 <code>import</code> 它，miniharness 只是把它当作一个外部命令（<code>npx mcp-server-filesystem &lt;目录&gt;</code>）拉起成子进程，这与 <code>run_command</code> 工具执行任意 shell 命令是同一层次的关系：调用外部程序，而非在自己的模块图里引入它的代码。放进 <code>devDependencies</code> 只是为了让 <code>npm install</code> 一次性把它装好，<code>npm start</code> 时 <code>npx</code> 能立刻在本地找到它，不必现场联网、也不必看运气等一次不确定的下载。</p>
+
+        <h3>3.2 为什么用命名规则 mcp__&lt;server&gt;__&lt;tool&gt;</h3>
+        <p>命名冲突是本章开发过程中真实踩到的坑，不是假想出来的教学场景：filesystem server 暴露的 <code>read_file</code>/<code>write_file</code>/<code>edit_file</code> 与 miniharness 已有的同名工具——内核的 <code>read_file</code>，<code>file-tools</code> 的 <code>write_file</code>/<code>edit_file</code>——直接撞车。<code>kernel/tools.ts</code> 的 <code>registerTool</code> 对重名工具直接抛错（「不允许重名」，见 4.2 节），本章开发过程中第一次跑通整条链路时就是被这个错误挡住的。解法是本地改名：把远程工具名前缀成 <code>mcp__&lt;serverName&gt;__&lt;remoteToolName&gt;</code>——与 Claude Code 接入 MCP 工具时使用的命名约定一致，不是本课程自创的花样。选它有两点好处：一是天然避免命名冲突（内核对工具名做的是精确字符串匹配，不同前缀就是不同的名字）；二是模型看到 <code>mcp__filesystem__read_file</code> 这个名字，能顺带读出「这是通过 MCP 连的 filesystem server 提供的能力，不是本地内置工具」这层信息——这对模型判断「要不要信任这次调用的行为」是有用的上下文。<code>serverName</code> 被夹在中间而不是省略，是为将来可能同时接入多个 MCP server（练习 8-2 会亲手验证）预留的空间：不同 server 即便暴露了同名的远程工具，改名后也不会互相冲突。</p>
+
+        <h3>3.3 MCP 沙箱隔离设计：范围收紧是配置出来的，不是协议自带的保证</h3>
+        <p><code>main.ts</code> 把 filesystem server 限定在项目内的 <code>mcp-sandbox/</code> 目录——用 <code>path.resolve(process.cwd(), "mcp-sandbox")</code> 传一个绝对路径给子进程，不依赖「<code>npm start</code> 一定是从项目根目录启动」这个假设。这是「安全的示例目录」的字面意思：MCP server 读写不到这个目录之外的任何文件，包括项目自己的源码。但必须如实说清楚一件事：这份边界是<strong>配置出来的</strong>，不是 MCP 协议本身自带的保证——协议只规定了「怎么发现和调用工具」，并不会替某个具体的 server 强制划定权限范围。如果把传给它的目录换成更大范围的路径（比如整个用户主目录），它就能读写你换过去的那个范围内的一切文件。这与第 06 章 <code>run_command</code> 工具执行任意 shell 命令是同一层次的风险：工具本身的能力有多大，取决于你怎么配置它，而不是工具类型本身有什么内在的安全保证。也正因如此，「协议层的沙箱」和「Harness 层的权限确认」是两道独立的防线，缺一不可：即便 server 自己被限定得再小，<code>before_tool</code> 这一关（2.4 节）仍然会照常审查每一次调用。</p>
+
+        <h3>3.4 子进程生命周期管理：谁开的资源谁负责收</h3>
+        <p>MCP server 是通过 stdio transport 真实拉起的子进程——不是一个抽象概念，是操作系统里一个真实存在、占用真实资源的进程。不主动关闭它，最直接的后果是子进程变成孤儿进程残留在后台。<code>closeAllMcpConnections()</code> 因此被安排在两类正常退出路径上：REPL 主循环结束（用户输入 <code>exit</code>/<code>quit</code>，或输入流被关闭）之后、<code>rl.close()</code> 之前；以及 <code>main.ts</code> 启动阶段任何一步失败的 <code>catch</code> 块里（哪怕失败发生在 <code>mcp</code> 扩展成功连接<strong>之后</strong>的某一步，比如 <code>/help</code> 命令重名，已经建立的 MCP 连接也不该被落下）。<code>extensions/mcp/index.ts</code> 的 <code>register()</code> 自己也留了一道防线：发现/注册工具列表阶段失败时，会先 <code>await conn.close()</code> 再抛出异常（4.4 节），不依赖上层一定会兜底。</p>
+        <p>但这套管理是有意留白的——它<strong>不处理</strong> <code>Ctrl+C</code> 这类强制终止。真正做到「无论如何退出都清理干净」，需要注册 <code>process.on("SIGINT", ...)</code> 之类的信号处理器，在收到中断信号时也走一遍清理逻辑再退出。本章没有这样做：这不是疏忽，而是权衡之后的取舍——<code>main.ts</code> 一直刻意保持「薄」，为一个「优雅处理强制中断」的完整性，引入信号处理、清理逻辑与主循环之间的竞态问题，在教学范围内并不划算，真实后果也有限（多数系统里父进程终止后子进程会随之终止，见第 7 节坑 4）。练习 8-3 会让你亲手观察这个取舍的真实影响。</p>
+
+        <h3>3.5 对照 Claude Code</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.7</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>官方 <code>@modelcontextprotocol/sdk</code> 的 <code>Client</code> + <code>StdioClientTransport</code>，一次只接一个 server（filesystem）</td><td>原生支持通过 <code>.mcp.json</code> 或 <code>claude mcp add</code> 配置任意数量的 MCP server，支持 stdio/SSE/HTTP 等多种 transport</td><td>核心机制一致（同一份官方 SDK/协议）；配置灵活性、可连接的 server 数量与 transport 种类不同</td></tr>
+              <tr><td><code>mcp__&lt;serverName&gt;__&lt;toolName&gt;</code> 命名规则避免冲突</td><td>使用同款 <code>mcp__server__tool</code> 前缀约定</td><td>命名思路直接对齐，本章特意采用同一套约定</td></tr>
+              <tr><td>只用到 MCP 的 tools 能力；<code>before_tool</code>/<code>after_tool</code> 打标签、做统计</td><td>同时支持 tools/resources/prompts 等完整能力集合，且有更细粒度的权限与审批 UI</td><td>我们是「一次真实连接、一种能力」的最小教学版本；完整能力面与权限颗粒度留在真实产品里</td></tr>
+              <tr><td>沙箱靠给 filesystem server 传一个受限目录；子进程清理靠 <code>closeAllMcpConnections()</code>，不处理 <code>Ctrl+C</code></td><td>有更完整的进程管理、错误恢复与重连机制</td><td>概念相通（配置范围、清理资源）；工程健壮度不同，我们刻意留白（3.4 节）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 07 章的 v0.6，本章快照的变化：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.6（ch07）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>kernel/</code> 四文件（agent / extensions / llm / tools）</td><td><strong>零改动</strong>（逐字节一致）</td><td>冻结内核：本章依旧没有动内核任何一行；但 <code>extensions.ts</code> 的 <code>register</code> 允许 <code>Promise</code>、<code>tools.ts</code> 的「现取而非缓存」这两处第 03 章就写好的伏笔，本章第一次真正用上（见 4.2 节）</td></tr>
+              <tr><td><code>extensions/file-tools/index.ts</code></td><td><strong>零改动</strong></td><td>ch03 首个扩展包，原样沿用</td></tr>
+              <tr><td><code>extensions/memory/index.ts</code></td><td><strong>零改动</strong></td><td>ch04 项目记忆扩展，原样沿用</td></tr>
+              <tr><td><code>extensions/context/</code> 三文件</td><td><strong>零改动</strong></td><td>ch05 上下文工程扩展，原样沿用</td></tr>
+              <tr><td><code>extensions/permissions/</code> 三文件</td><td><strong>零改动</strong></td><td>ch06 权限与安全扩展，原样沿用（它不认识本章新工具，见 2.4 节）</td></tr>
+              <tr><td><code>extensions/subagent/</code> 三文件</td><td><strong>零改动</strong></td><td>ch07 规划与 Subagent 扩展，原样沿用</td></tr>
+              <tr><td><code>prompts.ts</code></td><td><strong>零改动</strong></td><td>ch04 system prompt 分节组装，原样沿用</td></tr>
+              <tr><td><code>untrusted-notes.txt</code></td><td><strong>零改动</strong></td><td>ch06 提示注入教学素材，本章未使用，随快照原样保留</td></tr>
+              <tr><td><code>mcp-sandbox/notes.txt</code></td><td><strong>新增</strong></td><td>MCP filesystem server 唯一被授权访问的安全示例目录</td></tr>
+              <tr><td><code>extensions/mcp/client.ts</code></td><td><strong>新增</strong>（75 行）</td><td>对官方 SDK <code>Client</code> 的生命周期封装：连接、登记、统一关闭</td></tr>
+              <tr><td><code>extensions/mcp/index.ts</code></td><td><strong>新增</strong>（155 行）</td><td>动态发现远程工具 → 改名注册 → 转发调用；<code>before_tool</code>/<code>after_tool</code> 打标签；<code>/mcp</code> 命令</td></tr>
+              <tr><td><code>main.ts</code></td><td>修改（接入 mcp 扩展 + 两处清理调用 + banner 升 v0.7）</td><td>新增 <code>path</code> 与 <code>mcp</code> 相关 import，构造 <code>mcp</code> 扩展并加入 <code>loadExtensions</code>，<code>catch</code> 块与 REPL 循环结束后各加一次 <code>closeAllMcpConnections()</code></td></tr>
+              <tr><td><code>AGENT.md</code></td><td>修改（版本号 + 「零依赖」表述改为「唯一例外」说明）</td><td>「v0.6」→「v0.7」；「代码约定」一节新增对本章唯一运行时依赖的说明</td></tr>
+              <tr><td><code>package.json</code></td><td>修改（<code>dependencies</code> 首次非空 + 版本号）</td><td><code>dependencies</code> 新增 <code>@modelcontextprotocol/sdk</code>；<code>devDependencies</code> 新增 <code>@modelcontextprotocol/server-filesystem</code>；<code>version</code> 升至 <code>0.7.0</code></td></tr>
+              <tr><td><code>tsconfig.json</code></td><td><strong>零改动</strong></td><td><code>extensions</code> 目录已在 <code>include</code> 里，新文件无需再补</td></tr>
+              <tr><td><code>.gitignore</code></td><td><strong>零改动</strong></td><td>仍只有一行 <code>node_modules/</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>冻结内核仍是那 821 行，本章第一次让「零运行时依赖」这句从第 01 章起就成立的表述出现例外——<code>package.json</code> 的 <code>dependencies</code> 从 <code>{}</code> 变成非空。本章新增的 <code>extensions/mcp/</code> 两个文件合计 230 行（<code>client.ts</code> 75 + <code>index.ts</code> 155），全部长在内核之外——「内核冻结后新能力零内核改动」在 ch04 memory、ch05 context、ch06 permissions、ch07 subagent 之后，第五次得到验证。五个 hook 切点自 ch03 冻结以来数量没有再增加过，但本章是这五个切点第一次被「用满」：<code>before_tool</code> 第一次由两个扩展同时挂钩（<code>permissions</code> 与 <code>mcp</code>），<code>after_tool</code> 第一次真正被用上——此前 ch04~ch07 四章都没有任何扩展调用过 <code>registerHook("after_tool", ...)</code>。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">关于代码块里的绿色 + 行</p>
+          <p><code>client.ts</code>、<code>index.ts</code>（mcp）整个都是新文件，这些代码块里的绿色 <code>+</code> 行标出的是每段最值得盯住的关键行，不是相对上一版的真实 diff；<code>main.ts</code> 的绿色 <code>+</code> 行才是相对 v0.6 的真实改动。标注为「冻结件」的引用块没有 <code>+</code> 行——它们一行都没变。</p>
+        </div>
+
+        <h3>4.2 冻结内核回顾：两处从 ch03 就埋下的伏笔，本章第一次用上</h3>
+        <p>先看 <code>kernel/extensions.ts</code> 里 <code>Extension.register</code> 的类型签名——这段代码自第 03 章冻结起一字未改：</p>
+        <figure class="code-block" data-lang="ts" data-add="9,12,32">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 扩展能拿到的全部能力——刻意小：三个注册口，没有别的。
+ *  内核冻结后，这个接口就是内核与外界的全部契约 */
+export interface ExtensionAPI {
+  registerTool(def: ToolDef, run: (input: Record&lt;string, unknown&gt;) =&gt; Promise&lt;string&gt;): void;
+  registerHook&lt;P extends HookPoint&gt;(point: P, fn: HookHandlers[P]): void;
+  registerCommand(name: string, run: CommandRun, description?: string): void;
+}
+
+/** 一个扩展 = 名字 + 注册函数。register 允许 async——第 08 章 MCP 要先连上服务器才知道有哪些工具可注册 */
+export interface Extension {
+  name: string;
+  register(api: ExtensionAPI): void | Promise&lt;void&gt;;
+}
+
+/** 为一个扩展生成注册接口。按扩展生成而非全局共享，是为了给每个钩子记下来源（source）——
+ *  钩子出错时的警告与拒绝理由都要能报出「谁干的」 */
+function makeAPI(source: string): ExtensionAPI {
+  return {
+    registerTool: (def, run) =&gt; registerTool({ def, run }),
+    registerHook: (point, fn) =&gt; {
+      hooks[point].push({ source, fn });
+    },
+    registerCommand,
+  };
+}
+
+/** 按顺序加载扩展，返回已加载的扩展名列表。注册失败直接抛出——
+ *  这是启动期的配置错误，应当尽早炸出来；与运行期「错误转字符串」是两回事 */
+export async function loadExtensions(extensions: Extension[]): Promise&lt;string[]&gt; {
+  for (const ext of extensions) {
+    try {
+      await ext.register(makeAPI(ext.name));
+    } catch (err) {
+      throw new Error(`扩展 "${ext.name}" 注册失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return extensions.map((e) =&gt; e.name);
+}</code></pre>
+        </figure>
+        <p>三处高亮连成一条线：第 9 行 <code>Extension</code> 接口上方的注释——「register 允许 async——第 08 章 MCP 要先连上服务器才知道有哪些工具可注册」——从第 03 章起就已经点名了本章；紧接着第 12 行 <code>register(api): void | Promise&lt;void&gt;</code> 正是这条注释所指的签名本身，自第 03 章冻结起就允许返回 <code>Promise</code>——ch04~ch07 四个扩展的 <code>register</code> 全部是同步函数，从未真正用上这个 <code>Promise</code> 分支；<code>loadExtensions</code> 里的 <code>await ext.register(...)</code>（第 32 行）从第一天起就已经 <code>await</code> 着这个返回值，哪怕此前四章从来没有人真的返回过一个 <code>Promise</code>。本章 <code>mcp</code> 扩展的 <code>register(api) { ... }</code> 写成 <code>async</code> 函数（4.4 节），是这个签名第一次真正需要它异步的那一半。</p>
+        <p>再看 <code>kernel/tools.ts</code> 里工具注册表的另一处伏笔：</p>
+        <figure class="code-block" data-lang="ts" data-add="5,14-15">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/tools.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const tools = new Map&lt;string, Tool&gt;();
+
+/** 注册一个工具。重名直接抛错——两个同名工具会让模型的调用变成抽奖，宁可启动即失败 */
+export function registerTool(tool: Tool): void {
+  if (tools.has(tool.def.name)) throw new Error(`工具 "${tool.def.name}" 已注册，不允许重名`);
+  tools.set(tool.def.name, tool);
+}
+
+// 内核自带的三个基础工具也走同一个注册入口：内核不给自己开特殊通道
+registerTool(readFileTool);
+registerTool(listFilesTool);
+registerTool(runCommandTool);
+
+/** 所有已注册工具的定义，随每次请求发给模型。每次现取而非缓存快照——
+ *  请求发出前注册的工具都能生效（第 08 章 MCP 的动态注册依赖这一点） */
+export function toolDefs(): ToolDef[] {
+  return [...tools.values()].map((t) =&gt; t.def);
+}</code></pre>
+        </figure>
+        <p>两处高亮各自呼应本章的一条关键设计：第 5 行 <code>throw new Error(...)</code> 就是 3.2 节讲的命名冲突真正报错的地方——filesystem server 的 <code>read_file</code> 想直接以原名注册时，命中的正是这一行；第 14-15 行的注释「每次现取而非缓存快照」，是本章「运行时动态注册」得以成立的关键前提——<code>toolDefs()</code> 每次都重新读一遍 <code>tools</code> 这个 <code>Map</code>，而不是缓存进程启动时的一份快照，所以只要 <code>mcp</code> 扩展在第一次真正向模型发起请求之前完成注册，新工具就能和内核自带的工具一样出现在下一次请求的定义列表里——不需要内核为「运行时才确定的工具集合」专门开一条新通道。</p>
+
+        <h3>4.3 client.ts：对官方 SDK Client 生命周期的封装</h3>
+        <p>这是全课程唯一一个 <code>import</code> 第三方 SDK 的文件，完整 75 行：</p>
+        <figure class="code-block" data-lang="ts" data-add="12-13,45-46,57,64">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/mcp/client.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/mcp/client.ts —— 对 MCP 官方 SDK Client 的生命周期封装（第 08 章新增）
+//
+// 「连接 → 协议握手 → tools/list → tools/call」这些 MCP 协议细节，官方
+// @modelcontextprotocol/sdk 已经封装成了 Client + Transport 两个类，这个文件不重新
+// 发明协议，只做一件本课程关心的事：管理连接的生命周期（建立、登记、统一关闭）。
+//
+// 这是全课程第一次、也是唯一一次直接依赖第三方 SDK——依赖引入的理由见 README「为什么
+// 本章引入运行时依赖」一节。MCP 是外部标准协议（多家厂商共同维护的规范，不是本课程
+// 发明的教学概念），手写实现整套 JSON-RPC 握手、能力协商、多种 transport 只是重复造轮子，
+// 用官方 SDK 才是「真实、完整」地演示生态接入。
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+/** 一次真实建立的 MCP 连接。serverName 是本地起的短名（如 "filesystem"），
+ *  用于工具改名前缀与 /mcp 命令展示——它不是协议的一部分，纯粹是 miniharness 侧的记账 */
+export interface McpConnection {
+  serverName: string;
+  client: Client;
+  close(): Promise&lt;void&gt;;
+}
+
+/** 用 stdio transport 连接一个 MCP server 所需的最小信息：command/args 就是「怎么把
+ *  这个 server 当子进程拉起来」——与 Claude Desktop 等客户端配置 MCP server 时填写的
+ *  字段是同一套东西，没有额外发明配置格式 */
+export interface StdioServerSpec {
+  serverName: string;
+  command: string;
+  args?: string[];
+  cwd?: string;
+}
+
+/** 已建立连接的登记表：MCP server 是通过 stdio 拉起的真实子进程，不主动关闭会在
+ *  进程退出后留下孤儿进程。closeAllMcpConnections 遍历这张表逐个关闭——与
+ *  context/permissions 等扩展「状态是模块级闭包变量」同一种取舍，这里登记的是
+ *  需要被清理的资源而非展示用的统计 */
+const openConnections: McpConnection[] = [];
+
+/** 建立一个 stdio 传输的 MCP 连接：拉起子进程、完成协议握手（Client.connect 内部
+ *  自动完成 initialize 请求与能力协商）。握手失败（进程起不来、协议版本不兼容等）
+ *  会抛出异常，交给调用方（extensions/mcp/index.ts）转成清晰的中文错误——与内核
+ *  「扩展注册失败直接抛出，不吞异常」的约定一致 */
+export async function connectStdio(spec: StdioServerSpec): Promise&lt;McpConnection&gt; {
+  const transport = new StdioClientTransport({ command: spec.command, args: spec.args ?? [], cwd: spec.cwd });
+  const client = new Client({ name: "miniharness", version: "0.7.0" });
+  await client.connect(transport);
+
+  const conn: McpConnection = {
+    serverName: spec.serverName,
+    client,
+    async close() {
+      await client.close();
+      const idx = openConnections.indexOf(conn);
+      if (idx !== -1) openConnections.splice(idx, 1);
+    },
+  };
+  openConnections.push(conn);
+  return conn;
+}
+
+/** main.ts 在 REPL 退出前调用一次：逐个关闭仍打开的 MCP 连接（结束对应子进程）。
+ *  单个连接关闭出错只警告、不影响其余连接的清理——退出阶段不该因为一个连接卡住
+ *  而让整个进程卡住退不出去 */
+export async function closeAllMcpConnections(): Promise&lt;void&gt; {
+  const conns = [...openConnections];
+  for (const conn of conns) {
+    try {
+      await conn.close();
+    } catch (err) {
+      console.error(
+        `[mcp] 关闭连接 "${conn.serverName}" 时出错（已忽略）：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}</code></pre>
+        </figure>
+        <p>五处高亮标出这个文件的全部关键点：第 12-13 行是全课程唯一的第三方 SDK <code>import</code>——只从 <code>@modelcontextprotocol/sdk</code> 引入 <code>Client</code> 与 <code>StdioClientTransport</code> 两个类，没有引入协议之外的任何东西；第 45-46 行 <code>new Client(...)</code> + <code>await client.connect(transport)</code> 就是真实的协议握手现场，<code>connect</code> 内部自动完成了 <code>initialize</code> 请求与能力协商，这些细节完全由 SDK 承担；第 57 行 <code>openConnections.push(conn)</code> 把新连接登记进模块级数组，供退出时统一清理；第 64 行 <code>closeAllMcpConnections</code> 是 3.4 节讲的「谁开的资源谁负责收」的具体实现——注意它对每个连接单独 <code>try/catch</code>，一个连接关闭出错不会连累其余连接的清理。</p>
+
+        <h3>4.4 index.ts：动态发现 → 改名注册 → 转发调用 → hooks 打标签</h3>
+        <p>先看命名规则的字面实现——对应 3.2 节：</p>
+        <figure class="code-block" data-lang="ts" data-add="4">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/mcp/index.ts（节选）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 远程工具名 → 本地注册名。双下划线分隔、serverName 夹在中间，
+ *  是本章唯一的「协议之外」的自定义规则——纯粹为了解决命名冲突 */
+function localToolName(serverName: string, remoteToolName: string): string {
+  return `mcp__${serverName}__${remoteToolName}`;
+}</code></pre>
+        </figure>
+        <p>再看转发调用与两个 hook 的实现——对应 2.3 节：</p>
+        <figure class="code-block" data-lang="ts" data-add="6,13,17-18">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/mcp/index.ts（节选）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  async function runMcpTool(localName: string, input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+    const entry = registry.get(localName);
+    if (!entry) return `错误：未知的 MCP 工具 "${localName}"`;
+    // 这一行就是「转发成真实 tools/call 请求」——SDK 把序列化、发送、等待响应、
+    // 反序列化全部封装好了，我们只传 name + arguments、只取 content 字段
+    const result = await entry.conn.client.callTool({ name: entry.remoteName, arguments: input });
+    const text = renderMcpContent(result.content as Array&lt;{ type: string; text?: string }&gt;);
+    return result.isError ? `MCP 工具执行出错：${text}` : text;
+  }
+
+  const beforeTool: HookHandlers["before_tool"] = (call: ToolCall) =&gt; {
+    const entry = registry.get(call.name);
+    if (entry) console.log(`\x1b[35m  ⇄ [MCP] 转发调用：${call.name} → ${entry.remoteName}\x1b[0m`);
+  };
+
+  const afterTool: HookHandlers["after_tool"] = (call) =&gt; {
+    if (registry.has(call.name)) stats.mcpCalls += 1;
+    else stats.localCalls += 1;
+  };</code></pre>
+        </figure>
+        <p><code>runMcpTool</code> 第 6 行 <code>entry.conn.client.callTool({ name: entry.remoteName, arguments: input })</code> 就是「转发成真实 <code>tools/call</code> 请求」的全部实现——序列化、发送、等待响应、反序列化，SDK 已经封装好了，这里只做「登记、转发、清理」这三件本课程关心的事。<code>beforeTool</code>（第 13 行）与 <code>afterTool</code>（第 17-18 行）都不返回值——<code>beforeTool</code> 只在 <code>registry</code> 里查到这个工具名时打印一行转发提示，<code>afterTool</code> 只做一次计数，谁都不参与「允许/拒绝」的裁决。</p>
+        <p>最后是真正「动态发现、动态注册」的现场——<code>register(api)</code> 本身：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,7,20,22-29,46-48">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/mcp/index.ts（节选）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  return {
+    name: "mcp",
+    async register(api) {
+      for (const spec of options.servers) {
+        let conn: McpConnection;
+        try {
+          conn = await connectStdio({ serverName: spec.name, command: spec.command, args: spec.args, cwd: spec.cwd });
+        } catch (err) {
+          // 连接阶段失败（进程起不来、握手超时……）：这是启动期配置错误，按内核约定
+          // 直接抛出，由 loadExtensions/main.ts 转成不带堆栈的清晰中文提示后退出
+          throw new Error(
+            `连接 MCP server "${spec.name}" 失败：${err instanceof Error ? err.message : String(err)}\n` +
+              `请检查：1) Node.js/npx 是否可用；2) 依赖是否已 npm install` +
+              `（本章 devDependency 已包含 @modelcontextprotocol/server-filesystem，正常情况下 npx ` +
+              `会直接使用本地已安装版本，无需联网）；3) command/args 指向的目录是否存在。`,
+          );
+        }
+
+        try {
+          const { tools } = await conn.client.listTools();
+          for (const t of tools) {
+            const localName = localToolName(spec.name, t.name);
+            const def: ToolDef = {
+              name: localName,
+              description: `[MCP · ${spec.name}] ${t.description ?? "（该 MCP 工具未提供描述）"}`,
+              input_schema: t.inputSchema as Record&lt;string, unknown&gt;,
+            };
+            registry.set(localName, { conn, remoteName: t.name });
+            api.registerTool(def, (input) =&gt; runMcpTool(localName, input));
+          }
+          connected.push({ spec, toolCount: tools.length });
+          console.log(
+            `\x1b[36m  ⇄ 已连接 MCP server "${spec.name}"，发现并动态注册 ${tools.length} 个工具` +
+              `（前缀 mcp__${spec.name}__）\x1b[0m`,
+          );
+        } catch (err) {
+          // 发现/注册阶段失败：连接已经建立，必须先关闭子进程再抛出，否则进程退出时
+          // 会留下一个没人管的孤儿子进程
+          await conn.close();
+          throw new Error(
+            `初始化 MCP server "${spec.name}" 的工具列表失败：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      api.registerHook("before_tool", beforeTool);
+      api.registerHook("after_tool", afterTool);
+      api.registerCommand("mcp", showMcpStatus, "查看已连接的 MCP server 与工具调用统计（区分本地/MCP 远程）");
+    },
+  };</code></pre>
+        </figure>
+        <p>高亮串起整条链路：第 3 行 <code>async register(api) {</code> 正是 4.2 节说的「第一次真正用上」<code>Promise</code> 分支的地方；第 7 行 <code>await connectStdio(...)</code> 建立真实连接；第 20 行 <code>await conn.client.listTools()</code> 现取远程工具清单——这一行之前，没有任何代码知道这个 server 到底有哪些工具；第 22-29 行是逐个改名、注册的循环本体，<code>localToolName(...)</code> 生成本地名，<code>registry.set(...)</code> 记下「本地名 → 连接 + 远程原名」的映射供 <code>runMcpTool</code> 转发时查表，<code>api.registerTool(def, ...)</code> 才是真正把这份定义交给内核；第 46-48 行是 <code>register</code> 收尾时的两次 <code>registerHook</code> 与一次 <code>registerCommand</code>——与 3.1 节呼应，注意两次 <code>try/catch</code> 分层处理：连接阶段失败直接抛（还没有子进程要清理），发现/注册阶段失败要先 <code>await conn.close()</code> 再抛（子进程已经真实存在了）。</p>
+
+        <h3>4.5 main.ts：接线（provider/mcp 构造、清理调用、banner 升级）</h3>
+        <p>先看新增的两处 import：</p>
+        <figure class="code-block" data-lang="ts" data-add="1,13">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>import * as path from "node:path";
+import * as readline from "node:readline/promises";
+import { Agent } from "./kernel/agent.js";
+import { listCommands, loadExtensions, registerCommand, runCommand } from "./kernel/extensions.js";
+import { createProvider } from "./kernel/llm.js";
+import type { LLMProvider } from "./kernel/llm.js";
+import { toolDefs } from "./kernel/tools.js";
+import fileTools from "./extensions/file-tools/index.js";
+import memory from "./extensions/memory/index.js";
+import context from "./extensions/context/index.js";
+import { createCliConfirm, createPermissionsExtension } from "./extensions/permissions/index.js";
+import { createSubagentExtension } from "./extensions/subagent/index.js";
+import { closeAllMcpConnections, createMcpExtension } from "./extensions/mcp/index.js";
+import { buildSystemPrompt } from "./prompts.js";</code></pre>
+        </figure>
+        <p><code>path</code> 是新增的 Node 内置模块（第 1 行），用于把 <code>mcp-sandbox</code> 解析成绝对路径（3.3 节）；<code>closeAllMcpConnections</code> 与 <code>createMcpExtension</code>（第 13 行）从新扩展目录导入。<code>provider</code> 与 <code>system</code> 的创建时机沿用第 07 章已经定好的位置——扩展加载之前（<code>subagent</code> 扩展在 v0.6 就已经需要一个 <code>LLMProvider</code>），本章不需要再挪动它，这不是本章的结构性改动。</p>
+        <p>本章真正的接线现场，是扩展加载 <code>try</code> 块里新增的 <code>mcp</code> 扩展构造与它被加进 <code>loadExtensions</code> 的那一行：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-16">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  try {
+    const permissions = createPermissionsExtension({ confirm: createCliConfirm(rl) });
+    const subagent = createSubagentExtension({ provider, system });
+    // mcp 扩展本章只接一个 server：官方 filesystem 参考实现，通过 npx 拉起（本地已由
+    // devDependency 预装，无需联网），只允许它访问项目内 mcp-sandbox/ 这一个安全的示例
+    // 目录——用绝对路径传给子进程，不依赖「npm start 一定是在项目根目录下执行」的假设
+    const mcp = createMcpExtension({
+      servers: [
+        {
+          name: "filesystem",
+          command: "npx",
+          args: ["mcp-server-filesystem", path.resolve(process.cwd(), "mcp-sandbox")],
+        },
+      ],
+    });
+    loaded = await loadExtensions([fileTools, memory, context, permissions, subagent, mcp]);</code></pre>
+        </figure>
+        <p>与第 06 章 <code>createPermissionsExtension({ confirm })</code>、第 07 章 <code>createSubagentExtension({ provider, system })</code> 是同一种取舍：<code>createMcpExtension</code> 没有默认导出，连接信息（要连哪个 server、怎么拉起它）天生是外部输入，逼调用方在 <code>main.ts</code> 里显式组装。<code>path.resolve(process.cwd(), "mcp-sandbox")</code> 正是 3.3 节讲的「用绝对路径」的字面实现；<code>mcp</code> 被加进 <code>loadExtensions</code> 数组的<strong>最后一位</strong>——排在 <code>permissions</code> 之后，这个顺序正是 2.3 节 <code>before_tool</code> 执行顺序图里「permissions 先注册、先执行」的直接来源（<code>hooks[point]</code> 是按 <code>push</code> 顺序执行的数组，见 <code>kernel/extensions.ts</code> 的 <code>runBeforeTool</code>）。</p>
+        <p>接下来是两处新增的 <code>closeAllMcpConnections()</code> 调用中的第一处——扩展加载失败时的兜底：</p>
+        <figure class="code-block" data-lang="ts" data-add="5,14,17">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  } catch (err) {
+    // mcp 扩展注册失败时会自行关闭已建立的连接（见 extensions/mcp/index.ts），这里
+    // 再兜底调用一次——万一失败发生在 mcp 之后的步骤（如 /help 命令重名），
+    // 已成功建立的 MCP 连接也不该被落下变成孤儿子进程
+    await closeAllMcpConnections();
+    console.error(`启动失败：${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+    rl.close();
+    return;
+  }
+
+  const agent: Agent = new Agent(provider, system);
+
+  console.log(`miniharness v0.7 —— MCP 与外部集成（模型：${modelDesc}）`);
+  console.log(
+    `已加载扩展：${loaded.join("、")}。输入你的问题，/help 查看工具与命令，` +
+      `/todos 查看待办列表，/permissions 查看权限规则，/mcp 查看已连接的 MCP server，exit / quit 退出。\n`,
+  );</code></pre>
+        </figure>
+        <p>第 5 行 <code>await closeAllMcpConnections()</code> 是双重保险：<code>extensions/mcp/index.ts</code> 自己在「发现/注册阶段失败」时已经会关闭当次连接（4.4 节），这里再兜底一次是为了覆盖「<code>mcp</code> 扩展成功加载、但后面某一步失败」的情形——比如 <code>registerCommand("help", ...)</code> 恰好撞了名。第 14 行、第 17 行是 banner 与提示文案升到 v0.7，新加的「<code>/mcp</code> 查看已连接的 MCP server，」与第 06/07 章加的 <code>/permissions</code>、<code>/todos</code> 提示是同一个位置的同款接线。</p>
+        <p>最后是第二处 <code>closeAllMcpConnections()</code>——REPL 主循环正常结束之后：</p>
+        <figure class="code-block" data-lang="ts" data-add="2-4">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  }
+  // 退出前关闭 MCP 连接：filesystem server 是真实拉起的子进程，不主动关闭
+  // stdin/stdout 管道会一直被引用，子进程也会变成没人管的孤儿进程
+  await closeAllMcpConnections();
+  rl.close();
+}</code></pre>
+        </figure>
+        <p>这是 3.4 节讲的「正常退出路径」的另一处落点——用户输入 <code>exit</code>/<code>quit</code>，或者输入流被关闭（<code>Ctrl+D</code>），都会经过这里；但 <code>Ctrl+C</code> 强杀进程本身不会走到这一行，第 7 节坑 4 与练习 8-3 会具体讨论这个边界。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 extensions/mcp/index.ts 完整代码</h3>
+        <p><code>client.ts</code> 已在 4.3 节完整给出，不再重复；这里给出把连接、发现、注册、转发、打标签接在一起的 <code>index.ts</code> 全文（155 行，默认展示前 46 行，点击展开）：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="46" data-add="133,150-152">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/mcp/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/mcp/index.ts —— MCP 与外部集成（第 08 章新增）
+//
+// 内核冻结后第五个纯扩展能力（继 ch04 memory、ch05 context、ch06 permissions、
+// ch07 subagent 之后），同样零内核改动——但本章的注册方式和前几章有一处本质不同：
+// 前几章的工具（write_file、write_todos……）都是「写代码时手写注册」的，工具名、
+// description、参数 schema 在源码里写死；本章的工具是「运行时动态发现」的——
+// 我们不知道、也不需要提前知道 filesystem server 到底暴露了哪些工具，全靠
+// client.listTools() 在连接建立后现取一份清单，再逐个转成本地 ToolDef 注册进
+// kernel/tools.ts 的注册表。这正是「生态接入」区别于「手写扩展」的关键：前者的
+// 工具集合在编译期就已确定，后者在连接的那一刻才知道。
+//
+// kernel/extensions.ts 的 Extension.register 允许返回 Promise 不是巧合——那条注释
+// 明确写着「第 08 章 MCP 要先连上服务器才知道有哪些工具可注册」，本章正是兑现这个伏笔。
+//
+// 命名冲突（真实踩到的坑，不是假想）：filesystem server 暴露的 read_file / write_file /
+// edit_file 与 miniharness 已有的同名工具直接撞车——kernel 的 read_file、file-tools 的
+// write_file / edit_file。kernel/tools.ts 的 registerTool 对重名工具直接抛错（「不允许
+// 重名」），所以动态注册时必须先给远程工具改名。这里用 `mcp__&lt;serverName&gt;__&lt;toolName&gt;`
+// 前缀（与 Claude Code 接入 MCP 工具时的命名约定一致），天然避免了这个冲突，模型也能
+// 从工具名里看出「这是通过 MCP 连的 filesystem server 提供的能力，不是本地内置工具」。
+//
+// 自定义 hooks 的应用场景：before_tool / after_tool 这两个切点本章不裁决、只打标签——
+// 给 MCP 来源的调用打上「远程」标记（区分它与本地工具调用），并计入 /mcp 命令能看到的
+// 会话统计。真正的「允许/拒绝」裁决完全交给 ch06 permissions 扩展已经注册的 before_tool
+// 钩子——两个扩展的钩子按注册顺序依次跑（main.ts 里 permissions 排在 mcp 前面），互不
+// 覆盖、各管各的事，这正是 hook 机制「多个扩展独立观察/干预同一切点」的设计初衷。
+
+import type { Extension, HookHandlers, ToolCall } from "../../kernel/extensions.js";
+import type { ToolDef } from "../../kernel/llm.js";
+import { closeAllMcpConnections, connectStdio, type McpConnection } from "./client.js";
+
+export { closeAllMcpConnections } from "./client.js";
+
+/** 一个要连接的 MCP server：command/args 是「怎么把它当子进程拉起来」，
+ *  与 Claude Desktop 等客户端配置 MCP server 的字段是同一套东西 */
+export interface McpServerSpec {
+  /** 本地短名，用于工具改名前缀 mcp__&lt;name&gt;__&lt;toolName&gt; 与 /mcp 命令展示 */
+  name: string;
+  command: string;
+  args?: string[];
+  cwd?: string;
+}
+
+export interface McpExtensionOptions {
+  servers: McpServerSpec[];
+}
+
+/** 远程工具名 → 本地注册名。双下划线分隔、serverName 夹在中间，
+ *  是本章唯一的「协议之外」的自定义规则——纯粹为了解决命名冲突 */
+function localToolName(serverName: string, remoteToolName: string): string {
+  return `mcp__${serverName}__${remoteToolName}`;
+}
+
+/** MCP 协议里一次 tools/call 的返回内容是多模态块数组（text/image/audio/resource…）。
+ *  本章连接的 filesystem server 只产出 text 块，但工具结果终归要压成 miniharness
+ *  「一律返回字符串」的约定——遇到非文本块如实告知，而不是静默丢弃看不见的信息 */
+function renderMcpContent(content: Array&lt;{ type: string; text?: string }&gt;): string {
+  const parts = content.map((block) =&gt;
+    block.type === "text" ? (block.text ?? "") : `[MCP 返回了本章未处理的内容块类型：${block.type}]`,
+  );
+  return parts.join("\n");
+}
+
+/** 工厂函数：main.ts 显式调用并传入要连接的 server 列表。没有默认导出——道理同
+ *  ch06 permissions、ch07 subagent：连接信息（要连哪个 server、怎么拉起它）天生
+ *  是外部输入，没有哪种默认值对所有场景都合适 */
+export function createMcpExtension(options: McpExtensionOptions): Extension {
+  // 本地工具名 -&gt; 远程连接与原始工具名。register() 建立连接、发现工具后填入，
+  // runMcpTool 转发调用时按本地名查表
+  const registry = new Map&lt;string, { conn: McpConnection; remoteName: string }&gt;();
+  // /mcp 命令与 after_tool 钩子共用的会话统计，同 permissions/context 等扩展同款设计取舍：
+  // 状态是模块闭包变量，一个进程服务一个 REPL 会话足够用
+  const connected: Array&lt;{ spec: McpServerSpec; toolCount: number }&gt; = [];
+  const stats = { mcpCalls: 0, localCalls: 0 };
+
+  async function runMcpTool(localName: string, input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+    const entry = registry.get(localName);
+    if (!entry) return `错误：未知的 MCP 工具 "${localName}"`;
+    // 这一行就是「转发成真实 tools/call 请求」——SDK 把序列化、发送、等待响应、
+    // 反序列化全部封装好了，我们只传 name + arguments、只取 content 字段
+    const result = await entry.conn.client.callTool({ name: entry.remoteName, arguments: input });
+    const text = renderMcpContent(result.content as Array&lt;{ type: string; text?: string }&gt;);
+    return result.isError ? `MCP 工具执行出错：${text}` : text;
+  }
+
+  const beforeTool: HookHandlers["before_tool"] = (call: ToolCall) =&gt; {
+    const entry = registry.get(call.name);
+    if (entry) console.log(`\x1b[35m  ⇄ [MCP] 转发调用：${call.name} → ${entry.remoteName}\x1b[0m`);
+  };
+
+  const afterTool: HookHandlers["after_tool"] = (call) =&gt; {
+    if (registry.has(call.name)) stats.mcpCalls += 1;
+    else stats.localCalls += 1;
+  };
+
+  function showMcpStatus(): string {
+    if (connected.length === 0) return "（未连接任何 MCP server）";
+    const lines = connected.map(
+      (c) =&gt; `- ${c.spec.name}：已注册 ${c.toolCount} 个工具（${c.spec.command} ${(c.spec.args ?? []).join(" ")}）`,
+    );
+    lines.push("", `本会话工具调用统计：MCP 远程 ${stats.mcpCalls} 次、本地 ${stats.localCalls} 次`);
+    return ["已连接的 MCP server：", ...lines].join("\n");
+  }
+
+  return {
+    name: "mcp",
+    async register(api) {
+      for (const spec of options.servers) {
+        let conn: McpConnection;
+        try {
+          conn = await connectStdio({ serverName: spec.name, command: spec.command, args: spec.args, cwd: spec.cwd });
+        } catch (err) {
+          // 连接阶段失败（进程起不来、握手超时……）：这是启动期配置错误，按内核约定
+          // 直接抛出，由 loadExtensions/main.ts 转成不带堆栈的清晰中文提示后退出
+          throw new Error(
+            `连接 MCP server "${spec.name}" 失败：${err instanceof Error ? err.message : String(err)}\n` +
+              `请检查：1) Node.js/npx 是否可用；2) 依赖是否已 npm install` +
+              `（本章 devDependency 已包含 @modelcontextprotocol/server-filesystem，正常情况下 npx ` +
+              `会直接使用本地已安装版本，无需联网）；3) command/args 指向的目录是否存在。`,
+          );
+        }
+
+        try {
+          const { tools } = await conn.client.listTools();
+          for (const t of tools) {
+            const localName = localToolName(spec.name, t.name);
+            const def: ToolDef = {
+              name: localName,
+              description: `[MCP · ${spec.name}] ${t.description ?? "（该 MCP 工具未提供描述）"}`,
+              input_schema: t.inputSchema as Record&lt;string, unknown&gt;,
+            };
+            registry.set(localName, { conn, remoteName: t.name });
+            api.registerTool(def, (input) =&gt; runMcpTool(localName, input));
+          }
+          connected.push({ spec, toolCount: tools.length });
+          console.log(
+            `\x1b[36m  ⇄ 已连接 MCP server "${spec.name}"，发现并动态注册 ${tools.length} 个工具` +
+              `（前缀 mcp__${spec.name}__）\x1b[0m`,
+          );
+        } catch (err) {
+          // 发现/注册阶段失败：连接已经建立，必须先关闭子进程再抛出，否则进程退出时
+          // 会留下一个没人管的孤儿子进程
+          await conn.close();
+          throw new Error(
+            `初始化 MCP server "${spec.name}" 的工具列表失败：${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      api.registerHook("before_tool", beforeTool);
+      api.registerHook("after_tool", afterTool);
+      api.registerCommand("mcp", showMcpStatus, "查看已连接的 MCP server 与工具调用统计（区分本地/MCP 远程）");
+    },
+  };
+}</code></pre>
+        </figure>
+        <p>高亮的两处标出这个文件的「接线现场」：第 133 行 <code>api.registerTool(def, (input) =&gt; runMcpTool(localName, input))</code> 是每一个远程工具真正被交给内核的那一刻；第 150-152 行是收尾的两次 <code>registerHook</code> 与一次 <code>registerCommand</code>，与 4.4 节逐行拆解的内容完全对应。</p>
+
+        <h3>5.2 运行步骤</h3>
+        <p>进入快照目录 <code>code/ch08-v0.7/</code>，<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量 → <code>npm start</code>。模型接入的两种方式（Anthropic 官方 / OpenAI 兼容端点）与第 02 章 5.2 节一字不差，速查表见快照 <code>README.md</code>。本章 <code>npm install</code> 会做两件与前七章不同的事：拉取运行时依赖 <code>@modelcontextprotocol/sdk</code>，以及把 <code>@modelcontextprotocol/server-filesystem</code>（本章用来演示真实连接的 MCP server）装进 <code>devDependencies</code>。装好之后 <code>npm start</code> <strong>不需要联网</strong>就能完成 MCP 连接——<code>main.ts</code> 用 <code>npx mcp-server-filesystem &lt;目录&gt;</code> 拉起这个 server，<code>npx</code> 会优先使用本地 <code>node_modules</code> 里已经装好的版本，不会临时去 npm 源上现拉。</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">安全提示：MCP 沙箱是配置出来的，不是协议自带的保证</p>
+          <p>MCP filesystem server 被限定只能访问 <code>mcp-sandbox/</code> 这一个目录，是本章刻意选择的安全默认值（3.3 节）。如果你把 <code>main.ts</code> 里传给它的目录换成更大范围的路径，它就能读写你换过去的那个范围内的一切文件——这与 <code>file-tools</code> 扩展直接操作真实磁盘是同一层次的风险。请只把它指向你信任、且有版本管理（如 git）可回滚的目录。另外别忘了：无论 MCP server 自身的权限范围多大，调用仍然要过第 06 章 permissions 的 <code>before_tool</code> 这一关，该确认的还是会确认——「协议层的沙箱」和「Harness 层的权限确认」是两道独立的防线，缺一不可。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>一次典型的 MCP 编排（如 5.3 节的真实记录）会触发主 Agent 2~3 轮模型调用，每轮请求都携带对话历史，合计消耗几千到一万多 token（5.3 节这次真实运行合计约 2.4 万 input token，命中 prompt cache 的部分按打折价计费）。量级参考：用 <code>claude-sonnet-5</code>（$3/百万输入 token、$15/百万输出 token）单次这样的编排约 0.01~0.03 美元；用 DeepSeek 等低价模型约为其十分之一到几十分之一（视缓存命中情况）。<strong>MCP 连接本身不产生任何 API 费用</strong>——它只是本地进程间通信，真正花钱的始终是发给 LLM 的请求。学习本章把玩半小时，花费通常在几元人民币以内。</p>
+        </div>
+
+        <h3>5.3 完整运行记录</h3>
+        <p>以下逐字节选自本章开发过程中的一次真实运行（DeepSeek 兼容端点，<code>deepseek-chat</code>），覆盖「启动时真实连接 MCP server → 动态发现并注册 14 个远程工具 → 模型调用 MCP 工具读取沙箱目录 → 触发 permissions 确认 → 模型用 MCP 工具真实写入一个新文件 → <code>/mcp</code> 查看会话统计」这一次完整链路，逐字引自快照 <code>code/ch08-v0.7/README.md</code>。终端原有的 ANSI 颜色码在 README 里已去掉，这里按语义重新着色；本机 npm 环境自身打印的配置警告（与 miniharness 无关）已略去。</p>
+
+        <p><strong>启动阶段：真实连接、真实发现、真实动态注册。</strong>注意这两行不是 miniharness 自己打印的，而是 <code>mcp-server-filesystem</code> 这个真实子进程自己的 stdout——它诚实地报告了自己被授权访问的目录：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.7，启动阶段）</span>
+          </div>
+          <pre class="terminal-body">Secure MCP Filesystem Server running on stdio
+Client does not support MCP Roots, using allowed directories set from server args: [
+  'C:\\Rex\\GitHubProjects\\AIAgent应用开发\\agent-from-scratch\\code\\ch08-v0.7\\mcp-sandbox'
+]
+<span class="t-dim">  ⇄ 已连接 MCP server "filesystem"，发现并动态注册 14 个工具（前缀 mcp__filesystem__）</span>
+miniharness v0.7 —— MCP 与外部集成（模型：openai / deepseek-chat）
+已加载扩展：file-tools、memory、context、permissions、subagent、mcp。输入你的问题，/help 查看工具与命令，/todos 查看待办列表，/permissions 查看权限规则，/mcp 查看已连接的 MCP server，exit / quit 退出。</pre>
+        </div>
+        <p><code>/help</code> 摘录（21 个工具中，本地 7 个——内核的 <code>read_file</code>/<code>list_files</code>/<code>run_command</code>，<code>file-tools</code> 的 <code>write_file</code>/<code>edit_file</code>，<code>subagent</code> 的 <code>write_todos</code>/<code>dispatch_subagent</code>——与 v0.6 完全一致，新增的 14 个全部来自这次动态发现，下面只截取其中几条）：</p>
+        <figure class="code-block" data-lang="text">
+          <figcaption class="code-head">
+            <span class="code-file">/help 命令输出（节选）</span>
+            <span class="code-lang">text</span>
+          </figcaption>
+          <pre><code>  mcp__filesystem__read_file —— [MCP · filesystem] Read the complete contents of a file as text. DEPRECATED: Use read_text_file instead.
+  mcp__filesystem__read_text_file —— [MCP · filesystem] Read the complete contents of a file from the file system as text...
+  mcp__filesystem__write_file —— [MCP · filesystem] Create a new file or completely overwrite an existing file with new content...
+  mcp__filesystem__list_directory —— [MCP · filesystem] Get a detailed listing of all files and directories in a specified path...
+  mcp__filesystem__list_allowed_directories —— [MCP · filesystem] Returns the list of directories that this server is allowed to access...</code></pre>
+        </figure>
+        <p><strong>第一次对话：列目录 + 读文件 + 问自己被授权到哪里。</strong>注意模型这一轮混用了 MCP 工具与本地工具——<code>list_files {"path":"."}</code> 是内核自带的本地工具，因为命中 <code>policy.ts</code> 里「只读工具直接放行」的规则（4.4 节/第 06 章），<strong>没有</strong>触发确认；而语义上做同一件事的 <code>mcp__filesystem__list_directory</code>，因为是 policy 规则表不认识的新工具名，每次都要确认——这是「权限规则按精确工具名匹配」最直观的一次证据：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.7，第一次对话）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">你 &gt;</span> <span class="t-cmd">请使用 MCP 提供的工具（工具名以 mcp__filesystem__ 开头）完成两件事：先列出 mcp-sandbox 目录下的文件，再读取 notes.txt 的完整内容；然后用一句话总结这个目录的用途。</span>
+<span class="t-dim">  ✦ 已加载项目记忆 AGENT.md（492 字符），/memory 可查看</span>
+<span class="t-dim">  ⚙ mcp__filesystem__list_directory {"path":"mcp-sandbox"}</span>
+  ⚠ 需要确认：mcp__filesystem__list_directory {"path":"mcp-sandbox"}
+    原因：工具 "mcp__filesystem__list_directory" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__list_directory → list_directory</span>
+<span class="t-dim">  ⚙ mcp__filesystem__read_text_file {"path":"mcp-sandbox/notes.txt"}</span>
+  ⚠ 需要确认：mcp__filesystem__read_text_file {"path":"mcp-sandbox/notes.txt"}
+    原因：工具 "mcp__filesystem__read_text_file" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__read_text_file → read_text_file</span>
+<span class="t-dim">  ⧉ prompt cache 命中 3968/4254 input token（约 93%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ mcp__filesystem__list_allowed_directories {}</span>
+  ⚠ 需要确认：mcp__filesystem__list_allowed_directories {}
+    原因：工具 "mcp__filesystem__list_allowed_directories" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__list_allowed_directories → list_allowed_directories</span>
+<span class="t-dim">  ⚙ list_files {"path":"."}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 4224/4634 input token（约 91%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ mcp__filesystem__list_directory {"path":"."}</span>
+  ⚠ 需要确认：mcp__filesystem__list_directory {"path":"."}
+    原因：工具 "mcp__filesystem__list_directory" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__list_directory → list_directory</span>
+<span class="t-dim">  ⚙ mcp__filesystem__read_text_file {"path":"notes.txt"}</span>
+  ⚠ 需要确认：mcp__filesystem__read_text_file {"path":"notes.txt"}
+    原因：工具 "mcp__filesystem__read_text_file" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__read_text_file → read_text_file</span>
+<span class="t-dim">  ⧉ prompt cache 命中 4736/4878 input token（约 97%），这部分按打折价计费</span>
+
+**结论：** `mcp-sandbox` 是 miniharness 第 08 章用于演示 MCP（Model Context Protocol）文件系统工具的**安全沙箱目录**。
+
+MCP 的 filesystem server 被限制只能访问这个目录，其中的 `notes.txt` 明确说明了这一点——它是一个受控的隔离测试环境，模型通过 MCP 工具只能读写该目录下的文件，不会触及项目其他文件或系统路径，从而安全地演示 MCP 协议的文件操作能力。</pre>
+        </div>
+        <p><strong>第二次对话：真实写盘 + <code>/mcp</code> 查看会话统计。</strong>这一次 <code>mcp__filesystem__write_file</code> 触发的是「不认识的工具，默认转确认」——注意它的措辞和第 06 章 <code>write_file</code> 命中的「会改动本机文件或执行命令，需人工确认」不一样，因为 <code>policy.ts</code> 认识的是本地工具名 <code>write_file</code>，不认识远程改名后的 <code>mcp__filesystem__write_file</code>：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.7，第二次对话 + /mcp）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">你 &gt;</span> <span class="t-cmd">很好。现在请用 mcp__filesystem__write_file 在 mcp-sandbox 目录下创建一个名为 ch08-mcp-demo.txt 的文件，内容是你从 notes.txt 里读到的那句话小结，再用一句话确认写入成功。</span>
+<span class="t-dim">  ⧉ prompt cache 命中 4864/5043 input token（约 96%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ mcp__filesystem__write_file {"path":"ch08-mcp-demo.txt","content":"mcp-sandbox 是 miniharness 第 08 章用于演示 MCP 文件系统工具的安全沙箱目录，MCP filesystem server 被限制只能访问这个目录，不会触及项目其他文件或系统路径。"}</span>
+  ⚠ 需要确认：mcp__filesystem__write_file {"path":"ch08-mcp-demo.txt","content":"mcp-sandbox 是 miniharness 第 08 章用于演示 MCP 文件系统工具的安全沙箱目录，MCP filesystem server 被限制只能访问这个目录，不会触及项目其他文件或系统路径。"}
+    原因：工具 "mcp__filesystem__write_file" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⇄ [MCP] 转发调用：mcp__filesystem__write_file → write_file</span>
+<span class="t-dim">  ⧉ prompt cache 命中 5120/5186 input token（约 99%），这部分按打折价计费</span>
+
+结论：文件已成功写入。`mcp-sandbox/ch08-mcp-demo.txt` 已创建，内容为 `notes.txt` 那句话的小结（沙箱隔离的 MCP 演示目录）。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/mcp</span>
+
+已连接的 MCP server：
+- filesystem：已注册 14 个工具（npx mcp-server-filesystem &lt;你的项目目录&gt;\agent-from-scratch\code\ch08-v0.7\mcp-sandbox）
+
+本会话工具调用统计：MCP 远程 6 次、本地 1 次
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <p>这次运行额外验证了：<code>mcp-sandbox/ch08-mcp-demo.txt</code> 真的出现在了磁盘上，内容与模型在 <code>notes.txt</code> 里实际读到的信息吻合——不是模型编造的文本，而是真的走完了「连接 MCP server → 发现工具 → 模型决定调用 → 人工确认 → 转发成真实 <code>tools/call</code> → 落盘」这条完整链路。<code>/mcp</code> 的统计「MCP 远程 6 次、本地 1 次」与这两轮对话逐次核对完全吻合：<code>list_directory</code>×2、<code>read_text_file</code>×2、<code>list_allowed_directories</code>×1、<code>write_file</code>×1 共 6 次 MCP 远程调用，<code>list_files</code> 这一次本地调用因为命中放行规则、没有弹出确认，但依然被 <code>after_tool</code> 计入了统计。进程退出（<code>exit</code>）后没有残留任何子进程——<code>main.ts</code> 在 REPL 循环结束后调用了 <code>closeAllMcpConnections()</code>，<code>filesystem</code> server 对应的子进程被正常关闭。这份演示文件本身不随快照分发（<code>mcp-sandbox/</code> 只保留 <code>notes.txt</code>），运行本演示会在你自己的目录下重新生成它，这与第 07 章的 <code>ch07-subagent-summary.txt</code> 是同一种约定。</p>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道给 <code>defaultPolicy</code> 补一条 MCP 专属规则，体验「新工具接入既有权限体系」的真实改动；第二道接入第二个 MCP server，验证命名规则真正解决了什么；第三道亲手观察 <code>Ctrl+C</code> 场景下子进程清理的边界。</p>
+
+        <details class="exercise">
+          <summary>练习 8-1：给 defaultPolicy 补一条规则，消除只读 MCP 工具的啰嗦确认</summary>
+          <div class="exercise-body">
+            <p>2.4 节讲过，MCP 工具第一次调用都会触发确认，是因为 <code>policy.ts</code> 的默认规则表不认识 <code>mcp__</code> 前缀的新工具名。请给 <code>defaultPolicy</code> 数组新增一条规则，让 <code>mcp__filesystem__</code> 前缀下的只读工具（<code>read_file</code>、<code>read_text_file</code>、<code>list_directory</code>、<code>list_allowed_directories</code> 等）直接放行；同时想一想：<code>mcp__filesystem__write_file</code> 要不要也这样处理？这条新规则耦合了一个具体 server 的具体工具名，如果换一个 MCP server 或者它升级后改了工具名，会发生什么？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>只读的 MCP 工具不改变任何状态，风险等级与内核自带的 <code>read_file</code>/<code>list_files</code> 一致，适合直接放行：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，非快照代码（插入 policy.ts 的 defaultPolicy 数组）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>{
+  verdict: "allow",
+  tools: [
+    "mcp__filesystem__read_file",
+    "mcp__filesystem__read_text_file",
+    "mcp__filesystem__list_directory",
+    "mcp__filesystem__list_allowed_directories",
+    "mcp__filesystem__directory_tree",
+    "mcp__filesystem__search_files",
+    "mcp__filesystem__get_file_info",
+  ],
+  reason: "filesystem server 提供的只读 MCP 工具，不改变任何状态，可直接放行",
+},</code></pre>
+                </figure>
+                <p><code>mcp__filesystem__write_file</code> 不该照抄同一条思路直接放行——它会真实改动磁盘，风险等级与本地 <code>write_file</code> 一致，更稳妥的做法是让它继续走「转人工确认」这一档（相当于什么都不加，让它继续命中兜底规则），这与第 06 章 <code>defaultPolicy</code> 里 <code>write_file</code>/<code>edit_file</code> 命中 <code>confirm</code> 而不是 <code>allow</code> 是同一个道理。第二个问题更值得深思：这条新规则按<strong>精确工具名字符串</strong>匹配，天然耦合了「filesystem 这个具体 server 在这个具体版本里叫这些名字」这件事——换一个 MCP server（比如练习 8-2 要接的 memory server），或者 filesystem server 未来的版本改了工具名（比如把 <code>read_text_file</code> 拆成两个更细的工具），这条规则就会悄悄失效，不会报错，只是这些工具重新落回「不认识，默认转确认」的兜底档。这不是 bug，而是「精确匹配」这种设计天生的代价——权限规则耦合具体名字，就要接受名字变化时规则可能过期，宁可失效后退回更保守的确认，也不能让过期规则误放行一个已经变了行为的工具。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 8-2：接入第二个 MCP server，验证命名规则真正解决了什么</summary>
+          <div class="exercise-body">
+            <p>官方 <code>@modelcontextprotocol/servers</code> 仓库（见第 8 节延伸阅读）里还有其他参考实现，比如 <code>memory</code>（一个基于知识图谱的简易记忆服务，TypeScript 实现，同样用 <code>npx</code> 拉起）与 <code>fetch</code>（抓取并转换网页内容，Python 实现，通常需要用 <code>uvx mcp-server-fetch</code> 而不是 <code>npx</code> 拉起，要求你的环境装有 <code>uv</code>/Python；如果你不想额外配置 Python 环境，选 <code>memory</code> 更省事）。请修改 <code>main.ts</code> 里 <code>createMcpExtension</code> 的 <code>servers</code> 数组，同时接入两个 server，重启后观察 <code>/mcp</code>、<code>/help</code> 的输出，思考：如果不做 <code>mcp__&lt;serverName&gt;__&lt;toolName&gt;</code> 这层改名，两个 server 之间会不会互相冲突？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，非快照代码（main.ts 的 servers 数组）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>const mcp = createMcpExtension({
+  servers: [
+    {
+      name: "filesystem",
+      command: "npx",
+      args: ["mcp-server-filesystem", path.resolve(process.cwd(), "mcp-sandbox")],
+    },
+    {
+      name: "memory",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-memory"],
+    },
+  ],
+});</code></pre>
+                </figure>
+                <p>两条命令写法不一样是有原因的：<code>filesystem</code> 是 devDependency，已经预装在本地，<code>npx mcp-server-filesystem</code> 直接命中本地缓存，不需要 <code>-y</code>；<code>memory</code> 没有预装，<code>npx -y @modelcontextprotocol/server-memory</code> 需要联网现拉一次这个包，<code>-y</code> 是跳过"是否要下载这个包"的确认提示。也正因为要联网下载，如果这一步网络不通，根据 4.2 节"发现/注册阶段失败即抛出、启动即终止"的设计，整个应用会直接启动失败，不是"filesystem 照常工作、只是 memory 缺席"这种优雅降级——遇到这种情况不代表你的改动有问题，可以先单独跑一次 <code>npx -y @modelcontextprotocol/server-memory --help</code> 确认这个包本身能正常拉起，再重试。</p>
+                <p>重启后 <code>/mcp</code> 应该能看到两个 server 各自注册了多少工具，<code>/help</code> 里两组工具分别带着 <code>mcp__filesystem__</code> 与 <code>mcp__memory__</code> 前缀。回答思考题：如果两个 server 恰好都实现了一个叫 <code>read</code>（或任何同名）的工具，不做改名直接以远程原名注册，第二个 <code>registerTool</code> 调用会撞上 <code>kernel/tools.ts</code> 那句「不允许重名」的 <code>throw</code>（4.2 节），<code>register(api)</code> 会直接抛出异常，<code>loadExtensions</code> 会把整个启动过程炸掉——这正是 <code>serverName</code> 被夹在命名规则中间（而不是省略、只留 <code>mcp__toolName</code>）真正要解决的问题：即便两个 server 碰巧暴露了同名的远程工具，各自的本地名 <code>mcp__filesystem__read</code> 与 <code>mcp__memory__read</code> 依然互不冲突。这也是本课程第一次真正需要多 server 场景来验证命名规则的必要性——单 server 时命名规则解决的只是「远程工具与本地工具冲突」，多 server 时它同时也在解决「远程工具与远程工具冲突」。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 8-3：观察 Ctrl+C 场景下子进程清理的真实行为</summary>
+          <div class="exercise-body">
+            <p>3.4 节说 <code>closeAllMcpConnections()</code> 只挂在正常退出路径上，<code>Ctrl+C</code> 强制终止不会走到这行代码。请亲手验证：<code>npm start</code> 启动后随便发起一次会触发 MCP 连接的对话，然后用 <code>Ctrl+C</code>（而不是输入 <code>exit</code>）中断进程，再用系统工具检查是否有游离的 <code>node</code>/<code>mcp-server-filesystem</code> 进程残留；随后再用正常的 <code>exit</code> 退出一次做对照。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>Windows PowerShell 下检查残留进程：</p>
+                <figure class="code-block" data-lang="powershell">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，检查命令（Windows PowerShell）</span>
+                    <span class="code-lang">powershell</span>
+                  </figcaption>
+                  <pre><code>Get-Process | Where-Object { $_.ProcessName -like "*node*" }</code></pre>
+                </figure>
+                <p>macOS / Linux 下：</p>
+                <figure class="code-block" data-lang="bash">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，检查命令（bash）</span>
+                    <span class="code-lang">bash</span>
+                  </figcaption>
+                  <pre><code>ps aux | grep mcp-server-filesystem</code></pre>
+                </figure>
+                <p>README「常见坑」如实记录了这里的不确定性：多数系统里父进程终止后子进程会随之终止（操作系统或终端把 <code>SIGINT</code>/进程组终止信号一并传给了子进程），但不同操作系统、不同终端的信号传递行为并不完全一致，不能 100% 保证。用正常 <code>exit</code> 退出做对照，你应该总能确认没有残留——这条路径确定性地执行了 <code>closeAllMcpConnections()</code>；而 <code>Ctrl+C</code> 这条路径的结果取决于你的操作系统与终端，如果发现真的残留了游离进程，手动结束它即可（<code>Get-Process ... | Stop-Process</code> 或 <code>kill</code>）。这个练习不要求你去「修复」这个行为——3.4 节已经讨论过为什么本章刻意不处理 <code>SIGINT</code>；练习的目的是亲眼验证「正常退出路径可靠、异常退出路径不保证」这句话，而不是想当然地假设某一种结果。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：MCP 工具第一次调用为什么总要确认，以为是 bug</p>
+          <p>症状：跑通快照后发现哪怕是纯只读的 <code>mcp__filesystem__list_directory</code>，第一次调用也会弹出「⚠ 需要确认」，容易怀疑权限层出了故障。真实原因见 2.4 节：<code>policy.ts</code> 的规则表按工具名精确匹配，不认识任何 <code>mcp__</code> 前缀的新工具名，命中的是「不认识的工具，默认转人工确认」这条兜底规则——这不是 bug，也不是本章专门为 MCP 加的限制，是权限层对所有陌生工具一视同仁的结果，与第 07 章 <code>write_todos</code> 撞上同一条规则是同一个故事。想让它安静下来，练习 8-1 给出了具体做法。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：自动化脚本喂输入时，既要应付「你 &gt; 」也要应付「是否允许？」</p>
+          <p>延续第 06/07 章已经记录的坑：本章一次真实的用户提问可能同时触发好几次 <code>before_tool</code>/确认——5.3 节的真实记录里，第一轮提问就连续触发了 5 次确认，确认次数和触发时机取决于模型当次的调用节奏，不是固定次数。真人在终端上敲键盘不会有这个问题；写自动化脚本驱动时（比如第 09 章的 evals harness），不能简单地把一串 <code>"y\ny\n..."</code> 一次性管道喂进去赌顺序对得上，稳妥的做法仍然是监听子进程 stdout，识别到「是否允许？(y/N) &gt; 」就回一次 <code>y</code>、识别到「你 &gt; 」提示符重新出现再发下一条真实指令。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：Windows 下用 npx 拉起子进程，以为会卡住</p>
+          <p><code>@modelcontextprotocol/sdk</code> 的 <code>StdioClientTransport</code> 底层用的是 <code>cross-spawn</code>（而不是 Node 内置 <code>child_process.spawn</code> 的默认行为）——<code>cross-spawn</code> 专门处理了 Windows 上 <code>.cmd</code>/<code>.ps1</code> 脚本（<code>npx</code> 本身就是这样一个脚本）在 <code>shell: false</code> 模式下的正确解析。本章在 Windows 环境下开发验证时没有额外做任何平台判断，这是 SDK 自己的工作，值得知道但不需要我们操心。如果你在某个环境下遇到子进程真的卡住不返回，优先怀疑 <code>command</code>/<code>args</code> 本身写错了、或者对应的包没有装好，而不是怀疑 stdio transport 的跨平台兼容性。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：进程被强制杀死（而非正常 exit）时，MCP 子进程需要手动清理</p>
+          <p><code>closeAllMcpConnections()</code> 挂在 REPL 循环正常结束之后（以及扩展加载失败的兜底路径上）——如果你用 <code>Ctrl+C</code> 强制终止 <code>npm start</code> 本身（而不是在提示符下输入 <code>exit</code>），Node 进程会被直接杀掉，没有机会走到这行清理代码，<code>mcp-server-filesystem</code> 子进程可能变成孤儿进程残留在后台（多数系统里父进程终止后子进程会随之终止，但不同操作系统/终端的信号传递行为不完全一致，不能 100% 保证，见练习 8-3）。这与 v0.6 及更早章节的行为并无本质区别（<code>Ctrl+C</code> 本来就是不走清理路径的强制退出，见 3.4 节），只是本章第一次有一个真实的外部子进程需要惦记这件事——发现终端里有游离的 <code>node</code>/<code>mcp-server-filesystem</code> 进程时，手动结束它即可。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="MCP 是一个有官方规范、有真实生态的外部标准协议（JSON-RPC 2.0 消息格式、多种 transport、能力协商握手），手写重新实现一遍只会做出一个不兼容任何真实 server 的『miniharness 方言』；用官方 SDK 才能演示一次真实、完整、协议正确的连接，这是 D21 决策记录的全课程唯一计划内例外。">
+          <p class="quiz-q">1. 为什么本章是全课程第一个、也是唯一计划内引入运行时依赖的章节？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 因为 MCP 是外部标准协议，手写实现协议细节等于重新发明一个不兼容真实生态的轮子</button></li>
+            <li><button type="button" class="quiz-option">B. 因为 MCP 涉及的工具太多，手写注册来不及</button></li>
+            <li><button type="button" class="quiz-option">C. 因为官方 SDK 执行速度比 miniharness 自己实现的快很多</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="前七章工具的 name/description/input_schema 都在源码里写死，编译期就已确定；本章的 MCP 工具要先用 client.listTools() 现取远程清单，连接建立的那一刻才第一次知道有哪些工具，这是运行时动态发现区别于编译期手写注册的本质。">
+          <p class="quiz-q">2. 本章的 MCP 工具注册与前七章手写工具注册相比，最本质的区别是什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. MCP 工具不需要提供 input_schema</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. MCP 工具的名字、描述、参数 schema 要在运行时连接成功后才能确定，而不是编译期写死</button></li>
+            <li><button type="button" class="quiz-option">C. MCP 工具不会触发 permissions 确认</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="MCP 协议本身不管 server 具体怎么实现某个工具、也不替 server 强制划定权限边界——filesystem server 能被限定在 mcp-sandbox/ 目录内，纯粹是因为 main.ts 启动子进程时把这个目录路径当命令行参数传给了它；如果传一个更大的目录，它就能读写更大的范围，协议对此没有任何约束或保证。">
+          <p class="quiz-q">3. MCP filesystem server 只能读写 mcp-sandbox/ 目录，这个边界是谁保证的？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. MCP 协议本身规定 server 只能访问约定好的目录，这是协议层面的安全保证</button></li>
+            <li><button type="button" class="quiz-option">B. extensions/permissions 的 policy.ts 会检查 MCP 工具调用的路径参数是否越界</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 这是 main.ts 启动子进程时传入的一个命令行参数，纯粹是配置出来的边界，换一个更大的目录传给它就能读写更大范围</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="mcp 扩展的 before_tool/after_tool 钩子都不返回值，只打印转发提示、只做计数——真正的允许/拒绝裁决从头到尾只由 ch06 permissions 已经注册在同一切点上的钩子决定，两者按注册顺序独立执行、互不覆盖。">
+          <p class="quiz-q">4. before_tool/after_tool 这两个钩子在 mcp 扩展里具体扮演什么角色？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. mcp 扩展靠这两个钩子来决定是否允许某次调用</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 这两个钩子只做观察和打标签（区分本地/MCP 来源、计入统计），真正的允许/拒绝完全由 ch06 permissions 的钩子决定</button></li>
+            <li><button type="button" class="quiz-option">C. mcp 扩展用这两个钩子来发起真实的 tools/call 请求</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="extensions/permissions/policy.ts 本章零改动，它的默认规则表不认识任何 mcp__ 前缀的新工具名，evaluatePolicy 兜底逻辑『没覆盖到的工具默认转确认』自然生效——这是权限层对陌生工具一视同仁的正常表现，与第 07 章 write_todos 撞上同一条规则是同一个故事。">
+          <p class="quiz-q">5. MCP 工具第一次调用为什么也会触发人工确认？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 因为 mcp 扩展自己注册了一个专门要求确认的 before_tool 钩子</button></li>
+            <li><button type="button" class="quiz-option">B. 因为 MCP 协议本身规定所有外部工具调用都必须人工确认</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 因为 policy.ts 的默认规则表不认识这些新工具名，命中「不认识的工具默认转确认」的兜底逻辑</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch08 快照在本机跑通：完整走一遍启动连接 → 发现并动态注册 14 个远程工具 → 调用 MCP 工具读写沙箱目录 → /mcp 查看统计的链路</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清为什么本章打破「零运行时依赖」传统、这是 D21 定的全课程唯一例外</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清「运行时动态注册」与「编译期手写注册」的区别，以及 ch03 就埋下的两处伏笔（register 允许 Promise、toolDefs 现取而非缓存）在本章分别是怎么被用上的</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 mcp__&lt;server&gt;__&lt;tool&gt; 命名规则解决的真实问题（工具名冲突）</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 before_tool/after_tool 在 MCP 场景的具体应用——只观察不裁决，以及这是全课程第一次两个扩展同时挂在 before_tool、第一次真正用上 after_tool</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 MCP 工具第一次调用为什么也会触发确认，这与 ch06/ch07 已经讲过的兜底逻辑是同一个故事</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 mcp-sandbox 目录限定与 closeAllMcpConnections 子进程清理这两处安全/工程取舍，以及 Ctrl+C 场景下清理为什么不会发生</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">Model Context Protocol 官方文档站</a> —— 协议规范、架构概念、多种 transport 与能力协商的第一手说明，本章 2.1 节的协议概念全部对应这里的原始定义。</li>
+          <li><a href="https://www.anthropic.com/news/model-context-protocol" target="_blank" rel="noopener">Anthropic 官方公告《Introducing the Model Context Protocol》</a> —— MCP 发布时的原始动机说明，理解「为什么要有一个统一协议」的背景。</li>
+          <li><a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">modelcontextprotocol/servers（官方参考 server 实现仓库）</a> —— 本章连接的 filesystem 参考实现、以及练习 8-2 提到的 memory / fetch 等其他参考 server 都在这里。</li>
+          <li><a href="https://github.com/modelcontextprotocol/typescript-sdk" target="_blank" rel="noopener">modelcontextprotocol/typescript-sdk</a> —— 本章唯一的运行时依赖 <code>@modelcontextprotocol/sdk</code> 的源码仓库，<code>Client</code>/<code>StdioClientTransport</code> 的实现细节都在这里。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 09 章《评测与可观测性》。前八章陆续给 Agent 装上了记忆、上下文管理、权限、规划编排、外部生态接入——但一直没有回答一个问题：怎么系统性地知道这个 Agent 到底做得好不好？下一章要补上这一块：<code>extensions/trace</code>（终于轮到真正派上用场的 <code>after_tool</code> 与 <code>after_response</code> 观测切点）与一套可机判的评测集，评测达标之后，miniharness 基座正式发布 v1.0。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <!-- AI 助教（D19）：悬浮「问助教」入口，学员自带 key、浏览器直连；离线/无 key 自动降级为外链兜底，不影响学习。用法见 assets/README.md 第 16 节 -->
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

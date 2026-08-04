@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>旧式桌面 · 我的房间</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#008080;font-family:"Microsoft YaHei","SimSun",sans-serif;min-height:100vh;overflow-x:hidden}
+  .desktop{min-height:100vh;padding:14px;display:flex;flex-direction:column}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .bevel{border:2px solid;border-color:#fff #404040 #404040 #fff}
+  .bevel-in{border:2px solid;border-color:#404040 #fff #fff #404040}
+
+  /* 唤醒：系统启动 */
+  #wake{position:fixed;inset:0;z-index:100;background:#000080;display:flex;align-items:center;justify-content:center;transition:opacity .4s,visibility .4s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-win{width:min(460px,88%);background:#c0c0c0;box-shadow:4px 4px 0 rgba(0,0,0,.4)}
+  .wake-titlebar{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;padding:5px 8px;font-size:13px;font-weight:700;display:flex;justify-content:space-between}
+  .wake-body{padding:22px;text-align:center;color:#222;font-size:13px}
+  .wake-body .logo{width:64px;height:64px;margin:0 auto 14px}
+  .wake-body h2{font-size:18px;margin-bottom:6px}
+  #wakeBtn{margin-top:20px;background:#c0c0c0;font-family:inherit;font-size:13px;padding:8px 30px;cursor:pointer}
+  #wakeBtn:active{border-color:#404040 #fff #fff #404040}
+
+  .icons{display:flex;flex-direction:column;gap:16px;width:90px}
+  .icon{text-align:center;color:#fff;font-size:12px;text-shadow:1px 1px 0 #000;cursor:pointer;padding:6px 2px}
+  .icon .ic{width:40px;height:40px;margin:0 auto 4px;background:linear-gradient(135deg,#ffffcc,#ffcc66);border:2px solid #000;border-radius:4px;box-shadow:2px 2px 0 rgba(0,0,0,.4);padding:6px}
+  .win{margin:8px auto 0;width:min(920px,97%)}
+  .titlebar{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;padding:4px 6px;font-size:13px;font-weight:700;display:flex;justify-content:space-between}
+  .titlebar .btns span{display:inline-block;width:18px;height:16px;background:#c0c0c0;text-align:center;font-size:10px;line-height:13px;margin-left:3px;cursor:pointer}
+  .menu{display:flex;gap:2px;background:#c0c0c0;border-bottom:1px solid #808080;padding:2px 4px;font-size:12px}
+  .menu span{padding:2px 8px;cursor:pointer}
+  .menu span:hover{background:#000080;color:#fff}
+  .win-body{background:#fff;padding:14px}
+  .resident{display:flex;align-items:center;gap:14px;background:#fdfdfd;border:1px solid #a0a0a0;padding:12px 14px;font-size:13px;margin-bottom:14px}
+  .resident .w-temp{font-size:20px;font-weight:700;color:#000080}
+  .resident .r-text{flex:1;text-align:right;color:#333}
+  .resident .r-text b{color:#000080}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  .tile{position:relative;background:#fdfdfd;border:1px solid #a0a0a0;border-radius:3px;padding:18px 12px 14px;text-align:center;cursor:pointer}
+  .tile:hover{background:#eef4ff}
+  .tile .ic{width:40px;height:40px;margin:0 auto 9px}
+  .tile .t-name{font-size:14px;font-weight:700;color:#000080}
+  .tile .t-desc{margin-top:5px;font-size:11px;color:#666}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:7px;right:7px;background:#c0c0c0;font-family:inherit;font-size:10px;padding:2px 6px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .2s ease}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .page-head h2{font-size:18px;color:#000080}
+  .back{background:#c0c0c0;font-family:inherit;font-size:12px;padding:7px 16px;cursor:pointer}
+  .back:active{border-color:#404040 #fff #fff #404040}
+  .card{background:#fdfdfd;border:1px solid #a0a0a0;padding:18px}
+  .amount{font-size:34px;font-weight:700;color:#000080}
+  .amount small{font-size:12px;color:#666;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #ddd;font-size:13px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;color:#000080;margin-bottom:9px}
+  .note{margin-top:13px;font-size:12px;color:#666}
+  .statusbar{display:flex;justify-content:space-between;background:#c0c0c0;border-top:2px solid #fff;padding:3px 8px;font-size:11px;margin-top:4px}
+  footer{text-align:center;margin-top:16px;color:#cfefff;font-size:12px}
+  footer a{color:#fff}
+</style>
+</head>
+<body>
+<div class="desktop">
+  <div id="wake">
+    <div class="wake-win">
+      <div class="wake-titlebar bevel"><span>我的房间 98</span><span>□ ×</span></div>
+      <div class="wake-body bevel-in">
+        <div class="logo"><img class="ico" src="../../../Asset/openmoji/house.svg"></div>
+        <h2>欢迎使用我的房间</h2>
+        <div>MY ROOM 98 · 生活小助手</div>
+        <br><button id="wakeBtn" class="bevel">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="icons">
+    <div class="icon"><div class="ic"><img class="ico" src="../../../Asset/openmoji/notebook.svg"></div>我的房间</div>
+    <div class="icon"><div class="ic"><img class="ico" src="../../../Asset/openmoji/calendar.svg"></div>日历</div>
+  </div>
+  <div class="win">
+    <div class="titlebar bevel"><span id="pTitle2">我的房间 — 主界面</span><div class="btns"><span>_</span><span>□</span><span>×</span></div></div>
+    <div class="menu"><span>文件(F)</span><span>编辑(E)</span><span>查看(V)</span><span>帮助(H)</span></div>
+    <div class="win-body">
+      <div class="resident"><span class="w-temp">26°</span><span>上海·多云</span><span class="r-text">记录第 <b>12</b> 天</span></div>
+      <div class="plugins" id="tiles"></div>
+      <div class="statusbar"><span id="dl"></span><span id="g"></span></div>
+    </div>
+  </div>
+  <footer>旧式桌面 · 主题 14 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘要</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle2").textContent=p.n+" — 查看";document.querySelector(".win-body").style.display="none";document.getElementById("page-demo").style.display="block";document.getElementById("pTitle").textContent=p.n;window.scrollTo(0,0);}
+function goHome(){document.getElementById("page-demo").style.display="none";document.querySelector(".win-body").style.display="block";document.getElementById("pTitle2").textContent="我的房间 — 主界面";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好")+", Michael";document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

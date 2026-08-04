@@ -1,0 +1,25 @@
+{
+  "name": "miniharness",
+  "version": "1.0.0",
+  "description": "《从零构建 AI Agent》第 09 章代码快照：extensions/trace + evals —— 可观测性与评测驱动迭代，基座 v1.0 正式发布",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx main.ts",
+    "typecheck": "tsc --noEmit",
+    "eval": "tsx evals/run.ts",
+    "eval:verbose": "tsx evals/run.ts --verbose"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-filesystem": "^2026.7.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

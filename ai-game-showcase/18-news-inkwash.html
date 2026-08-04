@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>水墨丹青 · AI×游戏</title>
+<style>
+  :root { --ink:#26221c; --ink-soft:#4a443a; --seal:#b03a2e; --paper:#f2ecdc; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--paper); color:var(--ink); font-family:"KaiTi","STKaiti","楷体","Songti SC",serif; min-height:100vh; background-image:radial-gradient(rgba(80,70,40,.07) 1px, transparent 1px), radial-gradient(rgba(80,70,40,.05) 1px, transparent 1px); background-size:7px 7px, 13px 13px; }
+  .mountains { position:fixed; left:0; right:0; bottom:0; height:200px; opacity:.16; pointer-events:none; background:linear-gradient(160deg, transparent 30%, rgba(60,55,40,.5)); clip-path:polygon(0 100%, 0 55%, 12% 40%, 24% 55%, 38% 30%, 52% 52%, 66% 26%, 80% 48%, 90% 34%, 100% 50%, 100% 100%); }
+  .wrap { max-width:960px; margin:0 auto; padding:52px 28px 90px; position:relative; }
+  header { text-align:center; margin-bottom:40px; position:relative; }
+  h1 { font-size:54px; font-weight:900; letter-spacing:18px; text-shadow:2px 2px 0 rgba(0,0,0,.05); }
+  h1 .dot { display:inline-block; width:12px; height:12px; background:var(--seal); border-radius:50%; margin:0 6px; opacity:.85; }
+  .sub { margin-top:14px; font-size:14px; letter-spacing:8px; color:var(--ink-soft); }
+  .seal { position:absolute; right:24px; top:10px; width:46px; height:46px; background:var(--seal); color:#f2ecdc; display:grid; place-items:center; font-size:20px; transform:rotate(6deg); box-shadow:inset 0 0 0 2px rgba(242,236,220,.5); opacity:.92; }
+  .tabs { display:flex; justify-content:center; gap:0; margin-top:28px; border-bottom:2px solid var(--ink); }
+  .tab { background:none; border:none; font-family:inherit; font-size:16px; letter-spacing:4px; padding:10px 20px; cursor:pointer; color:var(--ink-soft); position:relative; }
+  .tab::after { content:""; position:absolute; left:20%; right:20%; bottom:-2px; height:2px; background:var(--seal); transform:scaleX(0); transition:transform .25s; }
+  .tab:hover { color:var(--ink); }
+  .tab.active { color:var(--ink); font-weight:900; }
+  .tab.active::after { transform:scaleX(1); }
+  .poem { text-align:center; font-size:14px; letter-spacing:6px; color:var(--ink-soft); margin:22px 0 8px; }
+  .poem b { color:var(--seal); font-weight:400; }
+  .list { display:flex; flex-direction:column; gap:0; }
+  .item { position:relative; padding:24px 22px 22px 30px; border-bottom:1px solid rgba(60,55,40,.22); transition:background .25s; }
+  .item:hover { background:rgba(176,58,46,.045); }
+  .item::before { content:""; position:absolute; left:0; top:24px; bottom:24px; width:3px; background:linear-gradient(180deg, transparent, var(--ink) 20%, var(--ink) 80%, transparent); opacity:.35; }
+  .item .no { position:absolute; right:16px; top:20px; font-size:26px; color:rgba(60,55,40,.16); font-weight:900; }
+  .item h2 { font-size:21px; font-weight:900; letter-spacing:1px; }
+  .item p { margin-top:9px; font-size:14px; line-height:2; color:var(--ink-soft); max-width:720px; }
+  .item .meta { margin-top:12px; display:flex; gap:18px; font-size:12.5px; letter-spacing:2px; color:rgba(60,55,40,.6); }
+  .item .meta .src { color:var(--seal); }
+  footer { text-align:center; margin-top:44px; font-size:13px; letter-spacing:4px; color:var(--ink-soft); }
+  footer a { color:var(--ink); }
+  .seal-foot { display:inline-block; width:34px; height:34px; background:var(--seal); color:#f2ecdc; font-size:15px; line-height:34px; text-align:center; margin-left:10px; transform:rotate(-6deg); opacity:.9; }
+</style>
+</head>
+<body>
+<div class="mountains"></div>
+<div class="wrap">
+  <header>
+    <div class="seal">画</div>
+    <h1>墨<span class="dot"></span>间<span class="dot"></span>闻</h1>
+    <p class="sub">水 墨 丹 青 · 器 物 有 灵</p>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+  </header>
+  <div class="poem">「 <b id="catLabel">AI 资讯</b> 」&nbsp;&nbsp;<span id="liveTxt">文房四宝 · 墨录</span></div>
+  <div class="list" id="feed"></div>
+  <footer>水墨丹青 · 风格 18 / 20 <span class="seal-foot">印</span><br><br><a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"八月四日" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"八月四日" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"八月三日" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"八月三日" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"八月三日" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"八月四日" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"八月四日" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"八月三日" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"八月三日" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"八月二日" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"八月四日" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"八月四日" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"八月三日" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"八月三日" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"八月二日" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"八月四日" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"八月四日" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"八月三日" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"八月三日" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"八月二日" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveTxt = document.getElementById("liveTxt");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  feedEl.innerHTML = items.map((it,i) => `
+    <article class="item">
+      <span class="no">${String(i+1).padStart(2,"0")}</span>
+      <h2>${e(it.t)}</h2><p>${e(it.d || "")}</p>
+      <div class="meta"><span class="src">${e(it.s || "佚名")}</span><span>${e(it.tm || "")}</span></div>
+    </article>`).join("");
+  liveTxt.textContent = live ? "实时墨录 ●" : "文房四宝 · 墨录";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

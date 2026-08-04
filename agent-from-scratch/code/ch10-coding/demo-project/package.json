@@ -1,0 +1,11 @@
+{
+  "name": "demo-shop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "第 10 章端到端 demo：一个带 bug 的迷你 TS 购物车结算库，用来演示 coding 方向 Agent 的「grep 定位 → 修 → 验证转绿」链路",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx test/cart.test.ts"
+  }
+}

@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch10 方向一：代码编程专精 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch10-coding" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">高级篇 · ch10 · 基于 miniharness v1.0</p>
+          <h1>方向一：代码编程专精</h1>
+          <p class="chapter-meta">本章产出：<code>directions/coding/</code> 方向包（<code>code-search</code> / <code>verify-loop</code> / <code>project-context</code> 三个方向扩展）+ 方向专用入口 <code>directions/coding/main.ts</code> ＝ 把冻结的 v1.0 基座产品化为一个代码编程专精 Agent（快照 code/ch10-coding，<code>version</code> 仍 <strong>1.0.0</strong>）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于前九章（基座 v1.0）</p>
+          <p>本章快照 <code>code/ch10-coding</code> 的 <code>kernel/</code> 四文件、<code>extensions/</code> 下七个基座扩展（file-tools / memory / context / permissions / subagent / mcp / trace）、根目录 <code>main.ts</code>、<code>prompts.ts</code>，同<a href="ch09-evals.html">第 09 章《评测与可观测性》</a>的 v1.0 快照<strong>逐字节一致</strong>——这套通用基座已在 ch01~ch09 逐块拆解过、并在上一章评测达标后正式定版 <strong>v1.0</strong>，本章不再重复。本章新增的一切集中在一个新目录 <code>directions/coding/</code>：三个方向扩展 + 一个方向专用入口，外加一个待修 bug 的迷你 TS 项目 <code>demo-project/</code>，与 <code>evals/</code> 里新增的一类 coding 任务。<code>package.json</code> 的 <code>version</code> 仍是 <strong>1.0.0</strong>——高级篇不递增框架版本，而是在 v1.0 基座上做方向演化。</p>
+        </div>
+
+        <p>上一章把进阶篇规划的六个 Harness 子系统全部装齐，基座正式定版 v1.0——一个能在终端对真实项目干活的<strong>通用</strong> Agent。但「通用」也意味着「不够专」：它没有一件称手的代码检索工具，改完代码不会自己验一遍，每次打开都对项目结构一无所知。这一章开启高级篇，回答一个很多学员心里的问题：<strong>我手写的这个基座，离 Claude Code 这样的专业编程 Agent，还差的那段路具体是什么？</strong></p>
+        <p>答案会比想象中短。本章的做法是<strong>只增不改</strong>——内核一行不动、七个基座扩展一行不动，只在一个新的 <code>directions/coding/</code> 目录里，用三个普通扩展补上「代码检索」「验证循环」「项目记忆深化」这三块，再写一个方向专用入口把它们和 v1.0 基座组装起来。走完这一章，你会亲眼看到那段「差距」大部分不是什么高深的算法，而是一组明确的产品化决策；也会在最后一节，把这些能力与 Claude Code 逐项摆在一起，标清楚哪些进阶篇已经覆盖、哪些本章补齐、哪些是我们<strong>明确不做</strong>的 IDE 产品外壳。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：在冻结的 v1.0 基座上，用三个普通扩展把它产品化成一个代码编程专精的 Agent，并说清「通用基座 → 专业编程 Agent」这段距离里，每一步都是什么产品化决策、以及它对应 Claude Code 的哪一块。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch10-coding</code>：<code>npm run start:coding</code> 能启动方向 Agent，<code>npm run demo</code> 能在 <code>demo-project</code> 里走完「grep 定位 → edit_file 修 → 验证循环转绿」的全链路，<code>npm run eval</code> 能跑完 16 个任务（含新增的 2 个 coding 任务）；</li>
+          <li>能说清为什么给模型一对<strong>结构化的 grep / glob 工具</strong>，而不是让它用 <code>run_command</code> 手搓 <code>grep -rn</code>——从跨平台、可截断、输出稳定三个角度；</li>
+          <li>能说清验证循环的<strong>两条路</strong>——路 A（<code>run_checks</code> 工具，模型自觉）与路 B（<code>before_request</code> hook，制度强制）——各自的性格与取舍，尤其能说清那个关键约束：<code>after_tool</code> 是纯观测切点、注入不了内容，所以验证结果回灌只能走「工具」或「<code>before_request</code>」两条路；</li>
+          <li>能说清 <code>project-context</code> 的自动项目画像与 <code>/init</code>，和 ch04 <code>memory</code> 扩展「人写 AGENT.md 注入」的差别——一个是 Agent 自己读出来的，一个是人告诉它的；</li>
+          <li>能说清「契约稳定、引擎可换」这条设计原则：grep/glob 的工具契约固定不变，底层纯 JS 引擎是可平滑抽换的实现细节，并能说出把它升级到 ripgrep 的真正成本在哪；</li>
+          <li>能把本章三块能力与 Claude Code 逐项对上号，分清哪些是「进阶篇已覆盖」、哪些是「本章补齐」、哪些是「明确不做」。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 从「通用基座」到「方向产品」：只增不改的产品化姿态</h3>
+        <p>高级篇每一章的动作都一样：<strong>拿冻结的 v1.0 基座，组装成一个特定方向的产品</strong>。所谓「产品化」，在 miniharness 的扩展架构里落地成一件很克制的事——不推翻通用行为，只在它之上叠加方向特化。具体到本章，就是新增一个 <code>directions/coding/</code> 方向包，里面三个方向扩展全部长在既有的三个注册口（<code>tools</code> / <code>hooks</code> / <code>commands</code>）上，加一个方向专用入口 <code>main.ts</code> 把它们和基座拼起来：</p>
+        <svg viewBox="0 0 920 380" role="img" aria-label="从通用基座到方向产品的只增不改姿态：左侧是冻结的 v1.0 通用基座，包含已冻结的 kernel 四文件、七个基座扩展、以及通用 REPL 入口 main.ts 与 system prompt prompts.ts，全部与 ch09 逐字节一致、零改动；中间一个只增不改、零内核改动的箭头指向右侧；右侧是本章新增的 directions/coding 方向包，包含方向专用入口 main.ts 与叠加检索/自查两节的 prompt.ts，以及三个方向扩展 code-search（grep/glob 工具）、verify-loop（run_checks 工具与 before_request hook）、project-context（项目画像与 /init），它们全部长在既有的 tools/hooks/commands 三个注册口上">
+          <rect class="diagram-box" x="20" y="40" width="380" height="310" rx="12"/>
+          <text class="diagram-text" x="210" y="66" text-anchor="middle" font-size="14">冻结的 v1.0 通用基座（本章零改动）</text>
+          <rect class="diagram-box-accent" x="45" y="84" width="330" height="46" rx="8"/>
+          <text class="diagram-text" x="210" y="104" text-anchor="middle" font-size="12.5">kernel/ 四文件（agent / extensions / llm / tools）</text>
+          <text class="diagram-text-dim" x="210" y="121" text-anchor="middle" font-size="11">已冻结 · D20</text>
+          <rect class="diagram-box" x="45" y="140" width="330" height="46" rx="8"/>
+          <text class="diagram-text" x="210" y="160" text-anchor="middle" font-size="12.5">extensions/ 七个基座扩展</text>
+          <text class="diagram-text-dim" x="210" y="177" text-anchor="middle" font-size="11">file-tools / memory / context / permissions / subagent / mcp / trace</text>
+          <rect class="diagram-box" x="45" y="196" width="330" height="46" rx="8"/>
+          <text class="diagram-text" x="210" y="216" text-anchor="middle" font-size="12.5">main.ts · prompts.ts</text>
+          <text class="diagram-text-dim" x="210" y="233" text-anchor="middle" font-size="11">通用 REPL 入口 / 通用 system prompt</text>
+          <text class="diagram-text-dim" x="210" y="300" text-anchor="middle" font-size="11.5">四文件 + 七扩展 + 两入口件</text>
+          <text class="diagram-text-dim" x="210" y="320" text-anchor="middle" font-size="11.5">与 ch09 逐字节一致</text>
+
+          <line class="diagram-line" x1="400" y1="195" x2="518" y2="195"/>
+          <polyline class="diagram-line" points="510,190 518,195 510,200" fill="none"/>
+          <text class="diagram-text-accent" x="459" y="182" text-anchor="middle" font-size="11.5">只增不改</text>
+          <text class="diagram-text-dim" x="459" y="212" text-anchor="middle" font-size="11">零内核改动</text>
+
+          <rect class="diagram-box" x="520" y="40" width="380" height="310" rx="12"/>
+          <text class="diagram-text" x="710" y="66" text-anchor="middle" font-size="14">directions/coding 方向包（本章新增）</text>
+          <rect class="diagram-box-accent" x="545" y="84" width="330" height="46" rx="8"/>
+          <text class="diagram-text" x="710" y="104" text-anchor="middle" font-size="12.5">main.ts（方向入口）· prompt.ts</text>
+          <text class="diagram-text-dim" x="710" y="121" text-anchor="middle" font-size="11">在通用 prompt 上叠加「检索优先 / 改完就自查」两节</text>
+          <rect class="diagram-box" x="545" y="140" width="330" height="40" rx="8"/>
+          <text class="diagram-text" x="710" y="164" text-anchor="middle" font-size="12">code-search —— grep / glob 工具</text>
+          <rect class="diagram-box" x="545" y="188" width="330" height="40" rx="8"/>
+          <text class="diagram-text" x="710" y="212" text-anchor="middle" font-size="12">verify-loop —— run_checks 工具 / before_request hook</text>
+          <rect class="diagram-box" x="545" y="236" width="330" height="40" rx="8"/>
+          <text class="diagram-text" x="710" y="260" text-anchor="middle" font-size="12">project-context —— 项目画像 + /init</text>
+          <text class="diagram-text-dim" x="710" y="300" text-anchor="middle" font-size="11.5">全部长在既有注册口上</text>
+          <text class="diagram-text-dim" x="710" y="320" text-anchor="middle" font-size="11.5">tools / hooks / commands</text>
+        </svg>
+        <p>这张图的重点不在「新增了什么」，而在「没动什么」：这一整套编程能力，没有为「代码方向」新增任何一种 hook 类型、没有改内核一行、也<strong>没有引入任何新的运行时依赖</strong>（<code>dependencies</code> 仍然只有 ch08 为对接 MCP 协议引入的 <code>@modelcontextprotocol/sdk</code> 那一个，守住 D21 的叙事）。产品化的门槛，比「重写一个框架」低得多——这正是 D10「极简内核 + 高扩展」在高级篇要兑现的承诺。</p>
+
+        <h3>2.2 代码检索：为什么给结构化 grep/glob，而不是让模型手搓命令</h3>
+        <p>一个编程 Agent 干活的第一步几乎总是「找」——某个函数定义在哪、哪些文件用到了某个符号。基座已经有 <code>run_command</code>，模型完全可以自己跑一句 <code>grep -rn "cartTotal" .</code>。那为什么本章还要专门给它一对 <code>grep</code> / <code>glob</code> 工具？三个理由，也是本章第一个教学点：</p>
+        <ul>
+          <li><strong>跨平台</strong>：Windows 上根本没有 <code>grep</code>，PowerShell 的 <code>Select-String</code> 语法又完全不同。让模型 <code>run_command</code> 手搓，等于逼它先猜「我现在跑在什么 shell 上」——一个结构化工具把「查找」这件事的<strong>接口</strong>统一了，模型无需关心底层。</li>
+          <li><strong>可截断</strong>：手搓命令的输出<strong>没有上限</strong>。一次 <code>grep -rn</code> 递归撞进 <code>node_modules</code>，几万行结果瞬间灌进上下文窗口，既贵又会把真正有用的信息挤掉。<code>code-search</code> 对结果条数（默认 100、上限 300）、单行宽度（300 字符）、总字符数（8000）三重设限，把「查找」的成本关进笼子里。</li>
+          <li><strong>输出稳定</strong>：<code>文件:行号:命中行</code> 是一个固定契约，模型每次拿到的格式都一样，好解析、好接着 <code>read_file</code> 定位。手搓命令的输出格式随命令、随平台漂移，模型每次都要重新「读懂」一遍。</li>
+        </ul>
+        <div class="callout callout-tip">
+          <p class="callout-title">设计原则：契约稳定、引擎可换</p>
+          <p>这一对工具在设计上刻意分成了「契约」和「引擎」两层：工具的 <code>input_schema</code> 与返回文本格式（<code>文件:行号:命中行</code>）是对模型的<strong>契约</strong>，一旦发布就不该改；而底层怎么遍历目录、怎么匹配，全是<strong>实现细节</strong>，收敛在扩展内部的 <code>run</code> 函数里。本章交付的是纯 JS「教学版」引擎（目录遍历 + <code>RegExp</code>），但它被有意设计成「引擎可升级」的样子——日后想换成 ripgrep 这类高性能引擎，只需重写 <code>run</code> 内部，契约、内核、其余扩展、system prompt 全部零改动。这条原则本章末尾的延伸练习会让你亲手验证（6 节练习 10-3）。</p>
+        </div>
+
+        <h3>2.3 验证循环：after_tool 是纯观测切点，注入只能走两条路</h3>
+        <p>光会改代码还不够——一个像样的编程 Agent，改完得自己验一遍，看到校验红灯（typecheck / test / lint 没过）要接着修，而不是拍拍屁股说「改好了」。这就是<strong>验证循环</strong>，也是本章的灵魂。它的核心难点不在「怎么跑校验」（读 <code>package.json</code> 的 scripts 跑一遍即可），而在<strong>「怎么让模型看到校验结果并做出反应」</strong>。</p>
+        <p>要让模型看到，校验结果就必须<strong>进入对话历史</strong>——模型只能看见发给它的消息。而 miniharness 冻结时留下的五个 hook 切点里，能改写「发给模型的内容」的只有两个：<code>before_request</code>（可以替换整段历史）和 <code>before_tool</code>（可以拦截或改写一次工具调用）。（你在 ch04 见过、本章 2.4 也会再次看到 <code>session_start</code> 往 system prompt 追加内容——它也能影响发给模型的内容，但只在会话开始时一次性触发，无法在循环里逐轮回灌校验结果，所以逐轮验证这件事靠不上它。）<code>after_tool</code> 呢？它是一个<strong>纯观测切点</strong>——内核调用它时根本不看它的返回值（4.3 节会看到 <code>runAfterTool</code> 的返回类型是 <code>Promise&lt;void&gt;</code>）。拿 <code>after_tool</code> 记账（「刚才那次调用成功了吗」）没问题，但想靠它往对话里塞一条消息，是<strong>写不出来的</strong>。这个约束直接决定了：验证结果的回灌，只能走「一个工具」或「<code>before_request</code>」这两条路。本章把这两条路都实现出来，摆在一起对比：</p>
+        <svg viewBox="0 0 940 430" role="img" aria-label="验证循环的两条路对比：改完代码后要让模型直面校验红灯、验证结果必须注入对话历史。路 A（工具，模型自觉）：run_checks 工具读 package.json 的 scripts 跑 typecheck/test/lint，靠 system prompt 引导模型改完就调用它，结果作为 tool_result 回到模型、红灯就继续修，特点是灵活但模型可能偷懒不验。路 B（before_request hook，制度强制）：after_tool 观测到上一轮改过文件就置一个布尔标志（纯观测、不注入），before_request 在下次请求模型前自动跑校验、把结果作为一条 user 消息注入历史，模型必须直面，特点是可靠但可能过度。底部关键约束：after_tool 是纯观测切点，返回值被内核的 runAfterTool 忽略，拿它记账可以、靠它注入内容不行，能改写发给模型内容的只有 before_request 与 before_tool">
+          <text class="diagram-text" x="470" y="24" text-anchor="middle" font-size="13.5">改完代码，怎么让模型直面校验红灯？验证结果必须「注入对话历史」</text>
+          <text class="diagram-text-accent" x="235" y="58" text-anchor="middle" font-size="13">路 A｜工具（模型自觉）</text>
+          <text class="diagram-text-accent" x="705" y="58" text-anchor="middle" font-size="13">路 B｜before_request hook（制度强制）</text>
+
+          <rect class="diagram-box-accent" x="40" y="72" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="235" y="93" text-anchor="middle" font-size="12">run_checks 工具：读 package.json scripts</text>
+          <text class="diagram-text-dim" x="235" y="111" text-anchor="middle" font-size="11">跑 typecheck / test / lint，结构化返回成败</text>
+          <line class="diagram-line" x1="235" y1="124" x2="235" y2="146"/>
+          <polyline class="diagram-line" points="230,138 235,146 240,138" fill="none"/>
+          <rect class="diagram-box" x="40" y="148" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="235" y="169" text-anchor="middle" font-size="12">靠 system prompt 引导「改完就调 run_checks」</text>
+          <text class="diagram-text-dim" x="235" y="187" text-anchor="middle" font-size="11">强制力全在这句话上，改掉它路 A 就形同虚设</text>
+          <line class="diagram-line" x1="235" y1="200" x2="235" y2="222"/>
+          <polyline class="diagram-line" points="230,214 235,222 240,214" fill="none"/>
+          <rect class="diagram-box" x="40" y="224" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="235" y="245" text-anchor="middle" font-size="12">结果作为 tool_result 回到模型</text>
+          <text class="diagram-text-dim" x="235" y="263" text-anchor="middle" font-size="11">看到红灯就继续修</text>
+          <text class="diagram-text-dim" x="235" y="300" text-anchor="middle" font-size="11.5">灵活：模型自行决定何时验、验哪几项</text>
+          <text class="diagram-text-dim" x="235" y="318" text-anchor="middle" font-size="11.5">但可能偷懒不验</text>
+
+          <rect class="diagram-box" x="510" y="72" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="705" y="93" text-anchor="middle" font-size="12">after_tool（纯观测）：改过文件 → 置布尔标志</text>
+          <text class="diagram-text-dim" x="705" y="111" text-anchor="middle" font-size="11">只记账、不注入——它注入不了</text>
+          <line class="diagram-line" x1="705" y1="124" x2="705" y2="146"/>
+          <polyline class="diagram-line" points="700,138 705,146 710,138" fill="none"/>
+          <rect class="diagram-box-accent" x="510" y="148" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="705" y="169" text-anchor="middle" font-size="12">before_request：改过文件就自动跑校验</text>
+          <text class="diagram-text-dim" x="705" y="187" text-anchor="middle" font-size="11">下次请求模型前触发，模型无从躲避</text>
+          <line class="diagram-line" x1="705" y1="200" x2="705" y2="222"/>
+          <polyline class="diagram-line" points="700,214 705,222 710,214" fill="none"/>
+          <rect class="diagram-box" x="510" y="224" width="390" height="52" rx="9"/>
+          <text class="diagram-text" x="705" y="245" text-anchor="middle" font-size="12">把校验结果作为一条 user 消息注入历史</text>
+          <text class="diagram-text-dim" x="705" y="263" text-anchor="middle" font-size="11">模型必须直面这条消息</text>
+          <text class="diagram-text-dim" x="705" y="300" text-anchor="middle" font-size="11.5">强制：模型想躲都躲不掉</text>
+          <text class="diagram-text-dim" x="705" y="318" text-anchor="middle" font-size="11.5">但可能过度（明知没必要也照验）</text>
+
+          <rect class="diagram-box" x="40" y="344" width="860" height="66" rx="10"/>
+          <text class="diagram-text" x="470" y="368" text-anchor="middle" font-size="12">关键约束：after_tool 是纯观测切点，返回值被 kernel/extensions.ts 的 runAfterTool 忽略</text>
+          <text class="diagram-text-dim" x="470" y="390" text-anchor="middle" font-size="11.5">拿它记账可以，靠它注入内容不行——能改写「发给模型内容」的只有 before_request（替换整段历史）与 before_tool（改写单次调用）</text>
+        </svg>
+        <p>教学结论一句话：<strong>工具 = 模型自觉（灵活、可能偷懒），hook = 制度强制（可靠、可能过度）</strong>。这不是「哪条路更好」的问题，而是「在冻结内核上做产品化」时一个很典型的张力样本——同一件事（改完就验），既可以做成一件交给模型自己判断的「手」，也可以做成一条模型绕不过去的「制度」，两种做法对应两种截然不同的产品性格。5 节的两段真实运行记录会让你直观看到它们的差别。</p>
+
+        <h3>2.4 项目记忆深化：Agent 自己读出来的画像，和人告诉它的约定</h3>
+        <p>ch04 的 <code>memory</code> 扩展做过一件事：会话开始时把用户手写的 <code>AGENT.md</code> 注入 system prompt，让 Agent 记住「人希望它遵守什么」。本章的 <code>project-context</code> 扩展补上互补的另一半——会话开始时，自动<strong>读一遍项目结构</strong>，把一份「项目画像」注入 system prompt：一棵有界的目录树 + <code>package.json</code> 的技术栈和可用脚本。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th></th><th>ch04 <code>memory</code></th><th>本章 <code>project-context</code></th></tr>
+            </thead>
+            <tbody>
+              <tr><td>注入的是什么</td><td>用户<strong>手写</strong>的长期约定（<code>AGENT.md</code>）</td><td>Agent <strong>自己读</strong>出来的结构画像（目录树 + 技术栈）</td></tr>
+              <tr><td>信息来源</td><td>人告诉 Agent 的</td><td>Agent 看项目看出来的</td></tr>
+              <tr><td>要不要人维护</td><td>要——没人写就没有</td><td>不要——每次会话自动生成，永远是最新的</td></tr>
+              <tr><td>命令</td><td>—</td><td><code>/init</code>：扫库生成 <code>CODING.md</code> 草稿，把「只活在本次会话」的画像沉淀成「留在仓库里的长期记忆」</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>两者不是替代关系，而是接力：<code>project-context</code> 让模型开口第一句话就大致知道「这是个什么项目、有哪些代码、能跑哪些命令」，不必每次都从 <code>list_files</code> 一层层摸索；而 <code>/init</code> 生成的 <code>CODING.md</code>，正是把这份自动画像固化下来、下次可以并进 <code>AGENT.md</code> 让 <code>memory</code> 直接读的入口——对应的正是 Claude Code 里 <code>CLAUDE.md</code> + <code>/init</code> 的那套机制。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 方向入口：不推翻通用行为，只叠加方向特化</h3>
+        <p>「把基座产品化成一个方向」这句话，最终要落到一个<strong>入口文件</strong>上。<code>directions/coding/main.ts</code> 和根目录的通用入口 <code>main.ts</code> 是并列关系——内核四文件、七个基座扩展全都原样复用，方向入口只做三件产品化的事：</p>
+        <ol>
+          <li><strong>换一份 system prompt</strong>：在通用基座的 <code>buildSystemPrompt()</code> 之上，追加「检索优先」「改完就自查」两节编程特化的行为准则（不推翻通用行为，只叠加）；</li>
+          <li><strong>换一组扩展装配</strong>：在基座扩展之上加载 <code>code-search</code> / <code>verify-loop</code> / <code>project-context</code> 三个方向扩展；</li>
+          <li><strong>换一份权限规则表</strong>：给 <code>grep</code> / <code>glob</code> / <code>run_checks</code> 这几个编程日常动作补几条「直接放行」的规则，其余工具仍走 ch06 原有的确认/拦截逻辑。</li>
+        </ol>
+        <p>还有一个刻意的减法：方向入口<strong>不加载 <code>mcp</code> 扩展</strong>。MCP 需要真的用 <code>npx</code> 拉起一个 filesystem server 子进程握手，对一个聚焦「在本地项目里写代码」的方向而言只是纯粹的启动负担，没有它并不缺任何编程能力。想要 MCP 能力时，用根目录的通用入口 <code>npm start</code> 即可——「装配哪些扩展」本身就是一个产品决策，方向入口据此做减法，正是「同一个基座、不同的产品」的体现。</p>
+
+        <h3>3.2 两条路的取舍：为什么不直接二选一，而要都实现</h3>
+        <p>2.3 节给了结论，这里补一层「为什么本章要把两条路都做出来、还都保留」。在真实产品里，这确实是一道要权衡的选择题，而 miniharness 把它做成了一个可以一键切换的开关（环境变量 <code>VERIFY_MODE=tool|hook|both</code>），正是因为它是绝好的教学对照样本：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th></th><th>路 A｜<code>run_checks</code> 工具</th><th>路 B｜<code>before_request</code> hook</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>机制</td><td>给模型一件新「手」，靠 system prompt 引导「改完就调 <code>run_checks</code> 自查」</td><td>Harness 追踪「上一轮改没改过文件」，改过就在下次请求模型前<strong>自动</strong>跑校验、把结果<strong>注入对话历史</strong></td></tr>
+              <tr><td>性格</td><td>模型自觉：灵活，可自行决定何时验、验哪几项；但<strong>可能偷懒不验</strong></td><td>制度强制：模型想躲都躲不掉、必须直面红灯；但<strong>可能过度</strong>（明知没必要也照验）</td></tr>
+              <tr><td>强制力来自</td><td>system prompt 里那一句「改完就自查」——改掉它，路 A 就形同虚设</td><td>Harness 的代码——与模型是否配合无关</td></tr>
+              <tr><td>启用</td><td><code>VERIFY_MODE=tool</code>（默认）</td><td><code>VERIFY_MODE=hook</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>两条路读的是同一份核心逻辑（<code>checks.ts</code>：读 <code>package.json</code> 的 scripts、跑校验、结构化返回成败），区别只在「谁在什么时候调它」。这也解释了 <code>verify-loop</code> 为什么要把「跑校验」和「谁来触发」拆成两个文件——把 <code>checks.ts</code> 从 <code>index.ts</code> 里独立出来，正是为了让两条路复用同一份实现，谁调用它都行（4.3 节）。</p>
+
+        <h3 id="sec-compare">3.3 与 Claude Code 逐项对照</h3>
+        <p>这是 D12 从一开始就为方向章定下的一节：把 miniharness 的能力与 Claude Code 逐项摆在一起，看清「通用基座 → 专业编程 Agent」这段距离里，哪些进阶篇已经覆盖、哪些本章补齐、哪些是我们<strong>明确不做</strong>的产品外壳。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>能力</th><th>Claude Code</th><th>本课程 miniharness</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>代码检索</td><td>Glob + Grep 两个工具（Grep 基于 ripgrep）</td><td><code>grep</code> / <code>glob</code> 两工具，纯 JS 教学版、进程内结构化实现、不走 shell</td><td><strong>本章补齐</strong>（理念一致、引擎不同）</td></tr>
+              <tr><td>精确编辑</td><td>Edit（<code>old_string</code> 唯一约束）</td><td><code>file-tools</code> 的 <code>edit_file</code>，自 ch03 起已是同款（<code>split/join</code> 逐字替换、要求唯一匹配）</td><td>已覆盖（ch03）</td></tr>
+              <tr><td>验证循环</td><td>Bash 跑 test/lint + PostToolUse hook 自动校验回灌</td><td><code>run_checks</code> 工具（路 A）+ <code>before_request</code> hook（路 B）两条路</td><td><strong>本章补齐</strong></td></tr>
+              <tr><td>项目记忆</td><td><code>CLAUDE.md</code> 自动加载 + <code>/init</code></td><td><code>project-context</code> 自动画像 + <code>/init</code> 生成 <code>CODING.md</code></td><td><strong>本章补齐</strong>（ch04 <code>memory</code> 打底）</td></tr>
+              <tr><td>规划 / 分解</td><td>Plan mode / TodoWrite / 子 Agent</td><td><code>subagent</code> 扩展 + <code>write_todos</code> 工具</td><td>已覆盖（ch07）</td></tr>
+              <tr><td>权限</td><td>权限确认 / allowlist</td><td><code>permissions</code> 扩展（确认 + allow/deny 规则表）</td><td>已覆盖（ch06）</td></tr>
+              <tr><td>扩展机制</td><td>命令 / hook 扩展、MCP、子 Agent</td><td><code>registerCommand</code> / <code>registerHook</code>、MCP、subagent</td><td>已覆盖（ch03 / 07 / 08）</td></tr>
+              <tr><td>可观测 / 评测</td><td>遥测导出 + SWE-bench 等公开基准</td><td><code>trace</code> 扩展 + <code>evals/</code>（本章新增 coding 类任务）</td><td>已覆盖（ch09）</td></tr>
+              <tr><td>IDE 产品外壳</td><td>VS Code / JetBrains 扩展、diff UI、<code>@</code> 文件引用、图片粘贴等</td><td>CLI + 静态站形态</td><td><strong>明确不做</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>看这张表最该记住的一点：整整九行能力里，真正需要本章补齐的只有三块（检索、验证循环、项目记忆），其余要么进阶篇早已覆盖，要么是 IDE 产品的外壳、与「Agent 核心是 Harness」这个论点无关。这正是本课程一路强调的——<strong>专业编程 Agent 与通用 Agent 的差距，主要在几组明确的产品化决策，而不在一个全新的、更复杂的内核</strong>。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 09 章的 v1.0 快照，本章的变化——核心是「新增一个 <code>directions/coding/</code> 目录，其余基本零改动」：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v1.0（ch09）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>kernel/</code> 四文件、<code>extensions/</code> 七扩展、根 <code>main.ts</code>、<code>prompts.ts</code></td><td><strong>零改动</strong>（逐字节一致）</td><td>冻结内核 + 七个基座扩展 + 通用入口，本章一行未动，D20 冻结继续成立</td></tr>
+              <tr><td><code>directions/coding/code-search/index.ts</code></td><td><strong>新增</strong>（281 行）</td><td><code>grep</code>（正则搜内容）+ <code>glob</code>（文件名模式找文件）两工具，纯 JS 引擎（4.2 节）</td></tr>
+              <tr><td><code>directions/coding/verify-loop/checks.ts</code></td><td><strong>新增</strong>（141 行）</td><td>读 <code>package.json</code> scripts 跑 typecheck/test/lint 的核心逻辑，两条路共用</td></tr>
+              <tr><td><code>directions/coding/verify-loop/index.ts</code></td><td><strong>新增</strong>（126 行）</td><td>两条路：<code>run_checks</code> 工具（路 A）/ <code>after_tool</code> 观测 + <code>before_request</code> 注入（路 B）</td></tr>
+              <tr><td><code>directions/coding/project-context/index.ts</code></td><td><strong>新增</strong>（184 行）</td><td><code>session_start</code> 注入项目画像 + <code>/init</code> 生成 <code>CODING.md</code>（4.4 节）</td></tr>
+              <tr><td><code>directions/coding/prompt.ts</code></td><td><strong>新增</strong>（30 行）</td><td>在通用 <code>buildSystemPrompt()</code> 上叠加「检索优先 / 改完就自查」两节</td></tr>
+              <tr><td><code>directions/coding/main.ts</code></td><td><strong>新增</strong>（150 行）</td><td>方向专用入口：v1.0 基座 + 三个方向扩展（不加载 mcp）+ 方向权限规则表（4.5 节）</td></tr>
+              <tr><td><code>demo-project/</code></td><td><strong>新增</strong></td><td>待修 bug 的迷你 TS 购物车库（<code>cartTotal</code> 漏乘 <code>qty</code>），端到端 demo 目标（5.3 节）</td></tr>
+              <tr><td><code>evals/tasks/coding.ts</code></td><td><strong>新增</strong>（57 行）</td><td>2 个 coding 任务（grep 跨文件定位 → 修 → <code>verify.js</code> 红转绿）+ <code>coding-*</code> 两套 fixture</td></tr>
+              <tr><td><code>evals/types.ts</code>、<code>tasks/index.ts</code>、<code>runner/harness.ts</code></td><td>修改</td><td><code>TaskCategory</code> 增 <code>"coding"</code>；任务清单追加 coding；<code>harness</code> 按类别为 coding 任务额外加载方向扩展</td></tr>
+              <tr><td><code>package.json</code></td><td>修改（新增脚本）</td><td>新增 <code>start:coding</code> / <code>demo</code> 脚本；<code>version</code> 仍 <strong>1.0.0</strong>；<code>dependencies</code> 与 v1.0 完全一致，<strong>无新增运行时依赖</strong></td></tr>
+              <tr><td><code>tsconfig.json</code>、<code>AGENT.md</code></td><td>修改</td><td><code>include</code> 新增 <code>directions</code>、<code>exclude</code> 新增 <code>demo-project</code>；<code>AGENT.md</code> 补一段 ch10 方向说明</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout callout-info">
+          <p class="callout-title">关于代码块里的绿色 + 行</p>
+          <p><code>directions/coding/</code> 下的全部文件整体都是新文件，这些代码块里的绿色 <code>+</code> 行标出的是每段最值得盯住的关键行，不是相对上一版的真实 diff。标注为「冻结件」的引用块没有 <code>+</code> 行——它们一行都没变。</p>
+        </div>
+
+        <h3>4.2 code-search：契约与引擎，分成两层</h3>
+        <p>整个扩展的设计立意，写在文件头部的注释里——它把「工具是对模型的契约」和「引擎是可换的实现细节」清清楚楚分成了两层：</p>
+        <figure class="code-block" data-lang="ts" data-add="2-3,5-6">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/code-search/index.ts（节选一：契约稳定、引擎可换）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 【设计原则：契约稳定、引擎可换（D22 ⑦）】
+// 工具的 input_schema 与返回文本格式（`文件:行号:命中行`）是对模型的**契约**，一旦发布
+// 就不该改；底层怎么遍历目录、怎么匹配，全是**实现细节**，收敛在下面两个 run 函数内部。
+// 本章交付的是纯 JS「教学版」引擎（目录遍历 + RegExp）；日后想换成 ripgrep 这类高性能
+// 引擎，只需重写 run 内部，契约、内核、其余扩展、system prompt 全部零改动——本章末尾的
+// 延伸练习正是让你亲手验证这一点。</code></pre>
+        </figure>
+        <p>「契约」这一层就是 <code>grep</code> 工具的定义 <code>grepDef</code>——注意它的 <code>description</code> 是直接写给模型看的产品说明书，末尾那句「优先用它，不要用 <code>run_command</code> 手搓 grep」正是 2.2 节三个理由落到模型身上的引导：</p>
+        <figure class="code-block" data-lang="ts" data-add="6,9-10">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/code-search/index.ts（节选二：grep 工具契约）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const grepDef: ToolDef = {
+  name: "grep",
+  description:
+    "在项目文件里按正则表达式搜索内容，返回「文件:行号:命中行」列表，是定位代码的首选工具。" +
+    "自动跳过 node_modules/.git 等目录，结果有条数上限，不会打爆上下文。" +
+    "适合回答「XX 定义在哪」「哪些文件用到了 YY」这类问题——优先用它，不要用 run_command 手搓 grep。",
+  input_schema: {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "JavaScript 正则表达式（如 function\\s+add、TODO）" },
+      path: { type: "string", description: "搜索起点目录，默认当前目录" },
+      ignore_case: { type: "boolean", description: "是否忽略大小写，默认 false" },
+      context_lines: { type: "number", description: `命中行上下各附带几行上下文（0~${MAX_CONTEXT_LINES}），默认 0` },
+      max_results: { type: "number", description: `最多返回多少条命中，默认 ${GREP_DEFAULT_MAX}，上限 ${GREP_HARD_MAX}` },
+    },
+    required: ["pattern"],
+  },
+};</code></pre>
+        </figure>
+        <p>「可截断」这个理由，在代码里就是一组顶部声明的<strong>上限常量</strong>——任何要进上下文的内容都得有天花板。这也是「结构化工具」相对「手搓命令」最实在的一层保护：</p>
+        <figure class="code-block" data-lang="ts" data-add="2,4-5,10">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/code-search/index.ts（节选三：各种上限）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 各种上限：任何要进上下文的内容都得有天花板 ----------
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", "__pycache__", ".trace"]);
+const MAX_FILE_BYTES = 512 * 1024; // 超过此大小的文件跳过：大概率是构建产物或二进制
+const MAX_LINE_WIDTH = 300; // 单行最多打印这么宽：防一行压缩过的代码撑爆输出
+const GREP_DEFAULT_MAX = 100; // grep 默认返回条数
+const GREP_HARD_MAX = 300; // grep 条数硬上限：入参传再大也不超过它
+const GLOB_DEFAULT_MAX = 200;
+const GLOB_HARD_MAX = 500;
+const MAX_CONTEXT_LINES = 3; // 上下文行数上限（每侧）
+const MAX_OUTPUT_CHARS = 8_000; // 与内核工具结果同一量级的总字符上限</code></pre>
+        </figure>
+        <p>而「引擎」这一层——真正干搜索活的代码——被有意收敛在几个 <code>run</code> 函数与它们共用的 <code>walkFiles</code> 里。最能说明「教学版引擎、可整体替换」的是 <code>glob</code> 的通配符翻译：一个把 <code>**</code> / <code>*</code> / <code>?</code> 翻译成正则的极简函数，注释里明说「升级引擎时这里会被整个替换」：</p>
+        <figure class="code-block" data-lang="ts" data-add="2,4">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/code-search/index.ts（节选四：教学版 glob 引擎，可整体替换）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 极简 glob → 正则：把最常用的 **、*、? 三个通配符翻译成正则，其余字符按字面量转义。
+ *  刻意不追求 100% 兼容 POSIX glob——够教学、够日常用即可（升级引擎时这里会被整个替换）。
+ *  语义：** 跨目录任意匹配、* 单层内任意匹配、? 单个非分隔符字符 */
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i &lt; glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        // `**/` 视为「零或多层目录」，让 src/**/*.ts 也能匹配 src/a.ts
+        if (glob[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else {
+        re += "[^/]*"; // 单个 * 不跨目录分隔符
+      }
+    } else if (c === "?") {
+      re += "[^/]";
+    } else if (".+^${}()|[]\\".includes(c)) {
+      re += `\\${c}`; // 正则元字符按字面量转义
+    } else {
+      re += c;
+    }
+  }
+  return new RegExp(`^${re}$`);
+}</code></pre>
+        </figure>
+        <p>把它记牢：<strong>模型看到的是 <code>grepDef</code> / <code>globDef</code> 这两份契约，永远不会看到 <code>globToRegExp</code> 里这些字符</strong>。所以只要契约（<code>input_schema</code> 与 <code>文件:行号:命中行</code> 格式）不变，这个函数无论怎么重写、甚至整个换成对 ripgrep 的调用，模型都毫无感觉——这正是 6 节延伸练习要动手验证的封闭性。</p>
+
+        <h3>4.3 verify-loop：两条路的分工，写进了代码结构</h3>
+        <p>先看核心逻辑 <code>checks.ts</code>——它只干一件纯粹的活：读 <code>package.json</code> 的 scripts、挑出 typecheck/test/lint 跑一遍、结构化返回成败。它不碰任何 hook、不认识扩展 API，也不知道自己会被「工具」还是「hook」调用，正是为了让两条路复用同一份实现：</p>
+        <figure class="code-block" data-lang="ts" data-add="1">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/verify-loop/checks.ts（节选：两条路共用的核心）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export async function runProjectChecks(cwd: string = process.cwd(), only?: string[]): Promise&lt;ChecksReport&gt; {
+  const scripts = await readScripts(cwd);
+  if (scripts === null) return { ran: [], missing: [...CHECK_NAMES], allOk: true, noPackageJson: true };
+
+  const wanted = only &amp;&amp; only.length &gt; 0 ? only : [...CHECK_NAMES];
+  const ran: CheckOutcome[] = [];
+  const missing: string[] = [];
+
+  for (const name of wanted) {
+    const script = scripts[name];
+    if (!script) {
+      missing.push(name);
+      continue;
+    }
+    const { code, output } = await execCommand(script, cwd);
+    ran.push({
+      name,
+      script,
+      ok: code === 0,
+      summary: code === 0 ? "通过" : tailSummary(output),
+    });
+  }
+
+  return { ran, missing, allOk: ran.every((r) =&gt; r.ok), noPackageJson: false };
+}</code></pre>
+        </figure>
+        <p>而 <code>index.ts</code> 头部的这段注释，就是本章 2.3 节那个「灵魂约束」的代码化表达——它解释了为什么路 B 非要拆成 <code>after_tool</code> 观测 + <code>before_request</code> 注入两半，而不能把注入直接写进 <code>after_tool</code>：</p>
+        <figure class="code-block" data-lang="ts" data-add="2-3,4-5">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/verify-loop/index.ts（节选一：关键的架构约束）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 【一个关键的架构约束，代码结构上要体现】
+// 验证结果必须「注入对话历史」才能让模型看到并反应。五个 hook 切点里，只有两个能改写
+// 发给模型的内容：before_request（可替换整段历史）和 before_tool（可拦截/改写单次调用）。
+// after_tool 是**纯观测切点**——它的返回值被内核忽略（见 kernel/extensions.ts 的
+// runAfterTool），拿它记账可以，靠它注入内容不行。所以路 B 的分工是刻意的：
+//   · after_tool 只负责「观测」——记下「上一轮改过文件」这个事实（一个布尔标志）；
+//   · before_request 才负责「注入」——真正把校验结果塞进历史。
+// 想把注入写进 after_tool 是写不出来的，这个限制本身就是本章要讲清楚的点。</code></pre>
+        </figure>
+        <p>这不是一句凭空的断言——去看冻结内核里两个 hook 的分发函数，一眼就能验证。<code>runBeforeRequest</code> 会把钩子的返回值链式地接下来、用它替换消息历史（所以它<strong>能</strong>注入）：</p>
+        <figure class="code-block" data-lang="ts" data-add="4">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，节选一：before_request 用得上钩子返回值）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export async function runBeforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[]&gt; {
+  let current = messages;
+  for (const h of hooks.before_request) {
+    current = (await h.fn(current)) ?? current;
+  }
+  return current;
+}</code></pre>
+        </figure>
+        <p>而 <code>runAfterTool</code> 的返回类型是 <code>Promise&lt;void&gt;</code>——它压根不接收、也不使用钩子返回了什么（所以它<strong>注入不了</strong>）：</p>
+        <figure class="code-block" data-lang="ts" data-add="1,4">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，节选二：after_tool 忽略返回值）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export async function runAfterTool(call: ToolCall &amp; { output: string }): Promise&lt;void&gt; {
+  for (const h of hooks.after_tool) {
+    try {
+      await h.fn(call);
+    } catch (err) {
+      warnHookError("after_tool", h.source, err);
+    }
+  }
+}</code></pre>
+        </figure>
+        <p>约束清楚了，路 B 的实现就顺理成章：<code>afterTool</code> 只记一个布尔标志（观测），<code>beforeRequest</code> 才真正跑校验、把结果拼成一条 <code>user</code> 消息追加进历史返回（注入）。而路 A 只是注册一个 <code>run_checks</code> 工具。<code>createVerifyLoopExtension</code> 按 <code>mode</code> 决定挂哪几个口：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,8,22,28-31">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/verify-loop/index.ts（节选二：两条路的实现与装配）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** after_tool（纯观测）：只记账，不注入。改文件成功 → 置标志，等 before_request 处理 */
+  function afterTool(call: { name: string; output: string }): void {
+    if (WRITE_TOOLS.has(call.name) &amp;&amp; toolSucceeded(call.output)) editedSinceLastRequest = true;
+  }
+
+  /** before_request（可改写历史）：上一轮改过文件就自动跑校验，把结果作为一条 user 消息
+   *  追加进历史，返回新数组——内核会用它替换掉持久的对话历史，模型下一步就必须面对这条消息 */
+  async function beforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[] | void&gt; {
+    if (!editedSinceLastRequest) return; // 没改过文件：什么都不做，历史原样
+    editedSinceLastRequest = false; // 先清零，避免注入的消息本身又触发下一轮注入
+
+    const report = await runProjectChecks();
+    const body = formatChecksReport(report);
+    console.log(`\x1b[90m  ✔ 检测到上一轮有文件改动，已自动运行校验并注入结果（${report.allOk ? "绿灯" : "红灯"}）\x1b[0m`);
+    const injected: ChatMessage = {
+      role: "user",
+      content:
+        "【Harness 自动验证】你上一轮修改了文件，我已自动运行了项目校验，结果如下：\n\n" +
+        body +
+        "\n\n若上面存在红灯，请先修复再继续；若全部通过，可以继续完成任务。",
+    };
+    return [...messages, injected];
+  }
+
+  return {
+    name: "verify-loop",
+    register(api) {
+      if (enableTool) api.registerTool(runChecksDef, runRunChecks);
+      if (enableHook) {
+        api.registerHook("after_tool", afterTool);
+        api.registerHook("before_request", beforeRequest);
+      }
+    },
+  };</code></pre>
+        </figure>
+        <p>注意 <code>beforeRequest</code> 里那行「先清零」的注释：注入的那条消息本身也是一条历史消息，如果不先把标志清零，下一轮请求前它又会被当成「上一轮的改动」触发一次校验，陷入死循环。这类「注入型 hook 要避免自触发」的细节，正是把「制度强制」做对的成本——路 B 的可靠不是白来的。</p>
+
+        <h3>4.4 project-context：会话开始注入画像 + /init 沉淀</h3>
+        <p>这个扩展做两件事，都很直白。第一件是 <code>session_start</code> 注入项目画像——组装一段带小标题的文本（技术栈 + 有界目录树），返回给内核拼进 system prompt：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,5">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/project-context/index.ts（节选一：session_start 注入画像）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** session_start：把项目画像注入 system prompt。带小标题（与 prompts.ts / memory 同款风格），
+ *  让模型清楚这段是「自动读出来的项目结构」，而非用户指令 */
+async function injectProfile(): Promise&lt;string | void&gt; {
+  const cwd = process.cwd();
+  const { tree, stack } = await buildProfile(cwd);
+  console.log("\x1b[90m  ⌂ 已注入项目画像（目录树 + package.json 技术栈），/init 可生成 CODING.md\x1b[0m");
+  return [
+    "## 项目画像（会话开始时自动生成）",
+    "以下是当前项目的结构与技术栈快照，帮助你快速建立整体印象；需要细节时仍用工具去读：",
+    "",
+    "### 技术栈与脚本",
+    stack,
+    "",
+    "### 目录结构（有界）",
+    "```",
+    tree,
+    "```",
+  ].join("\n");
+}</code></pre>
+        </figure>
+        <p>第二件是 <code>/init</code> 命令。扩展入口把这两件事分别接到 <code>session_start</code> 钩子和一条命令上——一个 hook、一个 command，正是内核三个注册口里的两个，没有任何新机制：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-5">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/project-context/index.ts（节选二：扩展入口）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const projectContext: Extension = {
+  name: "project-context",
+  register(api) {
+    api.registerHook("session_start", injectProfile);
+    api.registerCommand("init", runInit, `扫描项目并生成 ${CODING_FILE} 草稿（项目结构 + 技术栈）`);
+  },
+};
+
+export default projectContext;</code></pre>
+        </figure>
+        <p>目录树和技术栈的读取都做了「有界」处理——目录树最多铺 3 层、最多 200 条（<code>MAX_TREE_DEPTH</code> / <code>MAX_TREE_ENTRIES</code>），跳过 <code>node_modules</code> 这类目录。跟 <code>code-search</code> 的上限一样，这是同一条纪律：任何自动注入进上下文的内容，都必须有天花板，否则一个大项目的画像就能把 system prompt 撑爆。</p>
+
+        <h3>4.5 方向入口：把基座和三个方向扩展组装起来</h3>
+        <p>最后是把这一切拼成产品的方向入口。先看方向权限规则表——给三个方向工具补几条规则放在通用 <code>defaultPolicy</code> 前面，其余工具仍走 ch06 原有逻辑。注意 <code>run_checks</code> 那条规则里如实交代的信任假设：</p>
+        <figure class="code-block" data-lang="ts" data-add="7-8">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/main.ts（节选一：方向权限规则表）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 方向专用的权限规则：在通用 defaultPolicy 之前，为三个方向工具补几条规则。
+ *  grep/glob 是纯只读检索，直接放行；run_checks 只跑项目 package.json 里**自己声明**的
+ *  校验脚本（typecheck/test/lint），是编程 Agent 的日常动作，也放行——注意这里的信任
+ *  假设：run_checks 会执行项目 scripts 里写着的任意命令，因此它「安全」的前提是「你信任
+ *  当前项目的 package.json」。规则表放在 defaultPolicy 前面，其余工具仍走原有的确认/拦截逻辑 */
+const codingPolicy: PolicyRule[] = [
+  { verdict: "allow", tools: ["grep", "glob"], reason: "代码检索工具，纯只读，直接放行" },
+  { verdict: "allow", tools: ["run_checks"], reason: "只运行项目自己声明的校验脚本，编程 Agent 的日常自查动作，直接放行" },
+  ...defaultPolicy,
+];</code></pre>
+        </figure>
+        <p>再看扩展装配。三个方向扩展排在基座扩展之后加载，<code>trace</code> 仍排第一位（它的 <code>before_tool</code> 要先于 <code>permissions</code> 记账，理由 ch09 讲过）——而整个数组里<strong>没有 <code>mcp</code></strong>，正是 3.1 节说的那个刻意的减法：</p>
+        <figure class="code-block" data-lang="ts" data-add="5,11-13">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/main.ts（节选二：扩展装配，不加载 mcp）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    const verifyLoop = createVerifyLoopExtension({ mode: verifyMode });
+    // trace 仍排第一位（它的 before_tool 要先于 permissions 记账，理由见 extensions/trace）；
+    // 三个方向扩展排在基座扩展之后加载
+    loaded = await loadExtensions([
+      trace,
+      fileTools,
+      memory,
+      context,
+      permissions,
+      subagent,
+      codeSearch,
+      verifyLoop,
+      projectContext,
+    ]);</code></pre>
+        </figure>
+        <p>而那句「换一份 system prompt」，落地成 <code>prompt.ts</code> 里一个极短的函数——刻意<strong>复用</strong>冻结基座的 <code>buildSystemPrompt()</code>（一字未改），只在后面追加两节编程特化：</p>
+        <figure class="code-block" data-lang="ts" data-add="3">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/prompt.ts（节选：叠加而非推翻）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 方向一的完整 system prompt：通用基座 + 两节编程特化 */
+export function buildCodingSystemPrompt(): string {
+  return [buildSystemPrompt(), CODE_SEARCH_GUIDE, VERIFY_GUIDE].join("\n\n");
+}</code></pre>
+        </figure>
+        <p>其中 <code>VERIFY_GUIDE</code> 那一节（「每当你用 edit_file / write_file 改动了文件后，应当调用 run_checks 跑一遍项目校验……看到红灯就继续修」），正是验证循环<strong>路 A</strong> 全部强制力的来源——把这段话删掉，路 A 就形同虚设，模型改完可能压根不验；而路 B 的强制力在 Harness 代码里、与这段话无关。这一对照，5 节的两段真实运行记录会让你看得清清楚楚。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 完整代码：code-search/index.ts</h3>
+        <p>三个方向扩展里，最值得完整读一遍的是 <code>code-search</code>——它把 4.2 节讲的「契约 / 引擎」两层分得最干净：前半是两份对模型的工具契约（<code>grepDef</code> / <code>globDef</code>），后半是可整块替换的纯 JS 引擎（<code>walkFiles</code> / <code>globToRegExp</code> 与两个 <code>run</code> 函数）。完整 281 行（默认展示前 30 行，点击展开看全部）：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="30" data-add="14-19,26-35,40-43,225-228">
+          <figcaption class="code-head">
+            <span class="code-file">directions/coding/code-search/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// directions/coding/code-search/index.ts —— 代码检索工具包（第 10 章 · 方向一新增）
+//
+// 这是「在冻结的 v1.0 基座上做产品化」的第一块拼图：给通用 Agent 补上两件编程专用的
+// 「手」——grep（按正则搜代码内容）与 glob（按文件名模式找文件）。和之前所有能力一样，
+// 它是一个普通扩展，kernel/ 一行未动。
+//
+// 为什么不让模型直接 run_command 手搓 `grep -rn ...`？三个理由，也是本章的教学点：
+//   1. 跨平台：Windows 没有 grep，PowerShell 的 Select-String 语法又完全不同——
+//      结构化工具把「查找」这件事的接口统一了，模型不必猜自己跑在什么 shell 上；
+//   2. 可截断：手搓命令的输出无上限，一个 node_modules 递归搜索能瞬间打爆上下文窗口。
+//      这里对结果条数、单行宽度、总字符数三重设限，把「查找」的成本关进笼子里；
+//   3. 输出稳定：`文件:行号:命中行` 是固定契约，模型每次拿到的格式都一样，好解析、好定位。
+//
+// 【设计原则：契约稳定、引擎可换（D22 ⑦）】
+// 工具的 input_schema 与返回文本格式（`文件:行号:命中行`）是对模型的**契约**，一旦发布
+// 就不该改；底层怎么遍历目录、怎么匹配，全是**实现细节**，收敛在下面两个 run 函数内部。
+// 本章交付的是纯 JS「教学版」引擎（目录遍历 + RegExp）；日后想换成 ripgrep 这类高性能
+// 引擎，只需重写 run 内部，契约、内核、其余扩展、system prompt 全部零改动——本章末尾的
+// 延伸练习正是让你亲手验证这一点。
+
+import { readFile, readdir, stat } from "node:fs/promises";
+import * as path from "node:path";
+import type { Extension } from "../../../kernel/extensions.js";
+import type { ToolDef } from "../../../kernel/llm.js";
+
+// ---------- 各种上限：任何要进上下文的内容都得有天花板 ----------
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", "__pycache__", ".trace"]);
+const MAX_FILE_BYTES = 512 * 1024; // 超过此大小的文件跳过：大概率是构建产物或二进制
+const MAX_LINE_WIDTH = 300; // 单行最多打印这么宽：防一行压缩过的代码撑爆输出
+const GREP_DEFAULT_MAX = 100; // grep 默认返回条数
+const GREP_HARD_MAX = 300; // grep 条数硬上限：入参传再大也不超过它
+const GLOB_DEFAULT_MAX = 200;
+const GLOB_HARD_MAX = 500;
+const MAX_CONTEXT_LINES = 3; // 上下文行数上限（每侧）
+const MAX_OUTPUT_CHARS = 8_000; // 与内核工具结果同一量级的总字符上限
+
+/** 递归遍历 root 下的普通文件，对每个文件回调 (绝对路径, 相对 root 的 posix 路径)。
+ *  跳过 SKIP_DIRS 与超大文件。回调返回 false 时提前终止整个遍历（用于命中上限后收手）。
+ *  —— 这是两个工具共用的唯一「引擎」入口，替换搜索实现时也只动它与下面两个 run */
+async function walkFiles(
+  root: string,
+  onFile: (abs: string, rel: string) =&gt; Promise&lt;boolean&gt; | boolean,
+): Promise&lt;void&gt; {
+  let stopped = false;
+  async function recur(dir: string): Promise&lt;void&gt; {
+    if (stopped) return;
+    let items;
+    try {
+      items = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return; // 某个子目录读不了（权限等）：跳过，不因为一处失败中断整次搜索
+    }
+    for (const item of items) {
+      if (stopped) return;
+      const abs = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        if (SKIP_DIRS.has(item.name)) continue;
+        await recur(abs);
+      } else if (item.isFile()) {
+        const rel = path.relative(root, abs).split(path.sep).join("/");
+        const keepGoing = await onFile(abs, rel);
+        if (keepGoing === false) stopped = true;
+      }
+    }
+  }
+  await recur(root);
+}
+
+/** 单行截断：过宽的行只显示前 MAX_LINE_WIDTH 个字符 */
+function clipLine(line: string): string {
+  return line.length &gt; MAX_LINE_WIDTH ? `${line.slice(0, MAX_LINE_WIDTH)}…` : line;
+}
+
+/** 粗判二进制：读到 NUL 字节就当二进制跳过，避免把可执行文件塞进上下文 */
+function looksBinary(text: string): boolean {
+  return text.includes("\u0000"); // NUL 字节是文本文件里几乎不会出现、二进制文件里很常见的信号
+}
+
+// ---------- 工具一：grep（正则搜内容） ----------
+
+const grepDef: ToolDef = {
+  name: "grep",
+  description:
+    "在项目文件里按正则表达式搜索内容，返回「文件:行号:命中行」列表，是定位代码的首选工具。" +
+    "自动跳过 node_modules/.git 等目录，结果有条数上限，不会打爆上下文。" +
+    "适合回答「XX 定义在哪」「哪些文件用到了 YY」这类问题——优先用它，不要用 run_command 手搓 grep。",
+  input_schema: {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "JavaScript 正则表达式（如 function\\s+add、TODO）" },
+      path: { type: "string", description: "搜索起点目录，默认当前目录" },
+      ignore_case: { type: "boolean", description: "是否忽略大小写，默认 false" },
+      context_lines: { type: "number", description: `命中行上下各附带几行上下文（0~${MAX_CONTEXT_LINES}），默认 0` },
+      max_results: { type: "number", description: `最多返回多少条命中，默认 ${GREP_DEFAULT_MAX}，上限 ${GREP_HARD_MAX}` },
+    },
+    required: ["pattern"],
+  },
+};
+
+async function runGrep(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const pattern = input.pattern;
+  if (typeof pattern !== "string" || pattern === "") return "错误：pattern 参数必须是非空字符串";
+  const root = typeof input.path === "string" &amp;&amp; input.path !== "" ? input.path : ".";
+  const ignoreCase = input.ignore_case === true;
+  const context = clampInt(input.context_lines, 0, 0, MAX_CONTEXT_LINES);
+  const maxResults = clampInt(input.max_results, GREP_DEFAULT_MAX, 1, GREP_HARD_MAX);
+
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern, ignoreCase ? "i" : "");
+  } catch (err) {
+    return `错误：pattern 不是合法的正则表达式：${err instanceof Error ? err.message : String(err)}`;
+  }
+
+  try {
+    await stat(root);
+  } catch {
+    return `错误：路径 ${root} 不存在`;
+  }
+
+  const blocks: string[] = []; // 每个命中对应一段文本（含上下文）
+  let matchCount = 0;
+  let fileHitCount = 0;
+  let truncated = false;
+
+  await walkFiles(root, async (abs, rel) =&gt; {
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      return true;
+    }
+    if (info.size &gt; MAX_FILE_BYTES) return true; // 跳过超大文件
+    let raw: string;
+    try {
+      raw = await readFile(abs, "utf-8");
+    } catch {
+      return true;
+    }
+    if (looksBinary(raw)) return true;
+
+    const lines = raw.split(/\r?\n/);
+    let fileCounted = false; // 本文件是否已计入 fileHitCount
+    for (let i = 0; i &lt; lines.length; i++) {
+      if (!re.test(lines[i])) continue;
+      // 在「首次命中」这一刻就把当前文件计入：这样即便下面因触顶提前 return，
+      // 包含最后一条命中的这个文件也不会被漏计（放到回调末尾统计会漏）
+      if (!fileCounted) {
+        fileHitCount++;
+        fileCounted = true;
+      }
+      const parts: string[] = [];
+      // 上文
+      for (let c = Math.max(0, i - context); c &lt; i; c++) parts.push(`${rel}-${c + 1}-${clipLine(lines[c])}`);
+      // 命中行（用冒号，与上下文行的连字符区分开——沿用真实 grep 的约定）
+      parts.push(`${rel}:${i + 1}:${clipLine(lines[i])}`);
+      // 下文
+      for (let c = i + 1; c &lt;= Math.min(lines.length - 1, i + context); c++) parts.push(`${rel}-${c + 1}-${clipLine(lines[c])}`);
+      blocks.push(parts.join("\n"));
+      matchCount++;
+      if (matchCount &gt;= maxResults) {
+        truncated = true;
+        return false; // 命中上限：通知 walkFiles 收手
+      }
+    }
+    return true;
+  });
+
+  if (matchCount === 0) return `未找到匹配 /${pattern}/${ignoreCase ? "i" : ""} 的内容（搜索范围：${root}）`;
+  const sep = context &gt; 0 ? "\n--\n" : "\n";
+  const header = `在 ${fileHitCount} 个文件中找到 ${matchCount} 处匹配${truncated ? `（已达上限 ${maxResults}，可能还有更多）` : ""}：`;
+  return capOutput(`${header}\n${blocks.join(sep)}`);
+}
+
+// ---------- 工具二：glob（按文件名模式找文件） ----------
+
+const globDef: ToolDef = {
+  name: "glob",
+  description:
+    "按 glob 模式列出匹配的文件路径（如 src/**/*.ts、**/*.test.js），返回相对路径列表。" +
+    "支持 ** 匹配任意层目录、* 匹配单层内任意字符、? 匹配单个字符。" +
+    "适合「项目里有哪些测试文件」「所有的 .ts 源码在哪」这类按文件名找文件的问题。",
+  input_schema: {
+    type: "object",
+    properties: {
+      pattern: { type: "string", description: "glob 模式，如 src/**/*.ts" },
+      path: { type: "string", description: "匹配的起点目录，默认当前目录" },
+      max_results: { type: "number", description: `最多返回多少个文件，默认 ${GLOB_DEFAULT_MAX}，上限 ${GLOB_HARD_MAX}` },
+    },
+    required: ["pattern"],
+  },
+};
+
+async function runGlob(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const pattern = input.pattern;
+  if (typeof pattern !== "string" || pattern === "") return "错误：pattern 参数必须是非空字符串";
+  const root = typeof input.path === "string" &amp;&amp; input.path !== "" ? input.path : ".";
+  const maxResults = clampInt(input.max_results, GLOB_DEFAULT_MAX, 1, GLOB_HARD_MAX);
+
+  const re = globToRegExp(pattern);
+  try {
+    await stat(root);
+  } catch {
+    return `错误：路径 ${root} 不存在`;
+  }
+
+  const matches: string[] = [];
+  let truncated = false;
+  await walkFiles(root, (_abs, rel) =&gt; {
+    if (re.test(rel)) {
+      matches.push(rel);
+      if (matches.length &gt;= maxResults) {
+        truncated = true;
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (matches.length === 0) return `未找到匹配 ${pattern} 的文件（搜索范围：${root}）`;
+  const header = `匹配 ${pattern} 的文件共 ${matches.length} 个${truncated ? `（已达上限 ${maxResults}）` : ""}：`;
+  return capOutput(`${header}\n${matches.join("\n")}`);
+}
+
+/** 极简 glob → 正则：把最常用的 **、*、? 三个通配符翻译成正则，其余字符按字面量转义。
+ *  刻意不追求 100% 兼容 POSIX glob——够教学、够日常用即可（升级引擎时这里会被整个替换）。
+ *  语义：** 跨目录任意匹配、* 单层内任意匹配、? 单个非分隔符字符 */
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i &lt; glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        // `**/` 视为「零或多层目录」，让 src/**/*.ts 也能匹配 src/a.ts
+        if (glob[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else {
+        re += "[^/]*"; // 单个 * 不跨目录分隔符
+      }
+    } else if (c === "?") {
+      re += "[^/]";
+    } else if (".+^${}()|[]\\".includes(c)) {
+      re += `\\${c}`; // 正则元字符按字面量转义
+    } else {
+      re += c;
+    }
+  }
+  return new RegExp(`^${re}$`);
+}
+
+// ---------- 公共小工具 ----------
+
+/** 把入参解析成落在 [min, max] 区间内的整数，非法值回退到 fallback */
+function clampInt(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? Math.floor(v) : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/** 总字符上限截断：与 kernel/tools.ts 的 truncate 同一思路，防单次结果过大 */
+function capOutput(text: string): string {
+  if (text.length &lt;= MAX_OUTPUT_CHARS) return text;
+  return `${text.slice(0, MAX_OUTPUT_CHARS)}\n…[结果过长已截断，请缩小 pattern 或 path 范围后重试]`;
+}
+
+// ---------- 扩展入口 ----------
+
+const codeSearch: Extension = {
+  name: "code-search",
+  register(api) {
+    api.registerTool(grepDef, runGrep);
+    api.registerTool(globDef, runGlob);
+  },
+};
+
+export default codeSearch;</code></pre>
+        </figure>
+        <p>读这个文件时留意它的<strong>结构顺序</strong>：上限常量 → 引擎（<code>walkFiles</code> 与两个小工具函数）→ 契约（两份 <code>ToolDef</code>）→ 两个 <code>run</code> → 扩展入口。<strong>模型能看见的只有那两份 <code>ToolDef</code></strong>，其余全是实现细节——这正是「契约稳定、引擎可换」在文件布局上的样子。另外注意 <code>runGrep</code> 里那段「在首次命中这一刻就把当前文件计入」的注释：因为触顶会提前 <code>return false</code>，统计放在回调末尾就会漏掉最后一个文件。这类细节不影响功能演示，却决定了工具回给模型的数字准不准——<strong>工具的输出是模型判断的依据，一个偏差的计数会误导它接下来的每一步</strong>。</p>
+
+        <h3>5.2 运行步骤</h3>
+        <p>进入快照目录 <code>code/ch10-coding/</code>，<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量（与前几章一字不差，速查表见快照 <code>README.md</code>）→ 用下面的脚本跑。<code>npm install</code> 与 v1.0 完全一致——<code>dependencies</code> 仍然只有 <code>@modelcontextprotocol/sdk</code> 一个，本章没有引入任何新的运行时依赖。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>命令</th><th>作用</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>npm start</code></td><td>通用 REPL 入口（含 MCP，与 ch09 一致）——想要 MCP 能力时用它</td></tr>
+              <tr><td><code>npm run start:coding</code></td><td>方向专用入口：代码编程专精 Agent（不含 MCP，多了三个方向扩展 + 方向权限规则表）</td></tr>
+              <tr><td><code>npm run demo</code></td><td>在 <code>demo-project</code> 里启动方向 Agent，动手修那个待修 bug</td></tr>
+              <tr><td><code>npm run eval</code></td><td>跑全部 16 个评测任务（ch09 的 14 个 + 本章新增的 2 个 coding 任务）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>验证循环走哪条路，由环境变量 <code>VERIFY_MODE</code> 控制（<code>tool</code> | <code>hook</code> | <code>both</code>，默认 <code>tool</code>）——5.4 与 5.5 两节正是用它一键切换两条路采集的。</p>
+
+        <h3>5.3 demo-project：一个漏乘 qty 的购物车 bug</h3>
+        <p>端到端 demo 的目标是一个故意留了 bug 的迷你 TS 购物车库。bug 藏在 <code>src/cart.ts</code>：累加小计时漏乘了数量，多件同款商品被当成一件计费。<code>typecheck</code> 本身是绿的（没有类型错误），红灯只出在 <code>test</code>：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-5">
+          <figcaption class="code-head">
+            <span class="code-file">demo-project/src/cart.ts（节选：bug 就在这一行）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export function cartTotal(items: CartItem[]): number {
+  let subtotal = 0;
+  for (const item of items) {
+    // BUG：这里漏乘了数量 item.qty，导致多件商品被当成一件算
+    subtotal += item.price;
+  }
+  const discounted = applyThreshold(subtotal, 100, 10);
+  return roundMoney(discounted);
+}</code></pre>
+        </figure>
+        <p>任务就是让方向 Agent 走完「grep 定位 → edit_file 修 → 验证循环转绿」的全链路。这个 bug 刻意选得「一步 grep 就能定位」——搜 <code>subtotal</code> 直接落到出问题的那一行，正好突出检索工具与验证循环怎么串起来，而不必和一个复杂 bug 的诊断纠缠。</p>
+
+        <h3>5.4 端到端 demo：验证循环走「路 A（工具）」</h3>
+        <p>下面逐字引自快照 <code>README.md</code> 的一次真实运行记录（<code>deepseek-chat</code>，<code>VERIFY_MODE=tool</code>）。为便于无人值守采集，记录时把权限确认设为自动放行（终端里以 <code>⚠ … 自动放行 y</code> 标出）；你自己交互式跑 <code>npm run demo</code> 时，会在 <code>edit_file</code> 前停下来问你 <code>y/N</code>：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm run demo（VERIFY_MODE=tool，路 A）</span>
+          </div>
+          <pre class="terminal-body">miniharness v1.0 · coding —— 代码编程专精方向（模型：openai / deepseek-chat）
+已加载扩展：trace、file-tools、memory、context、permissions、subagent、code-search、verify-loop、project-context。验证循环模式：tool。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">demo-shop 项目的 npm run test 失败了：购物车结算把金额算小了。请先用 grep 搜索 subtotal，找到累加小计的代码在哪个文件、哪一行，判断 bug 所在，修复它，再用 run_checks 确认 typecheck 与 test 都转绿，最后简要说明你改了什么。</span>
+
+<span class="t-dim">  ⌂ 已注入项目画像（目录树 + package.json 技术栈），/init 可生成 CODING.md
+  ⚙ grep {"pattern":"subtotal"}
+  ⚙ read_file {"path":"src/cart.ts"}
+  ⚙ read_file {"path":"src/money.ts"}
+  ⚙ read_file {"path":"src/discount.ts"}
+  ⚙ read_file {"path":"test/cart.test.ts"}
+  ⚙ edit_file {"path":"src/cart.ts","old_string":"    // BUG：...\n    subtotal += item.price;","new_string":"    subtotal += item.price * item.qty;"}</span>
+<span class="t-dim">  ⚠ 需要确认：edit_file（本次采集自动放行 y）</span>
+<span class="t-dim">  ⚙ run_checks {}</span>
+<span class="t-ok">  ✔ 已运行项目校验（typecheck:绿 test:绿）</span>
+
+全部通过 ✅
+
+## 修改说明
+**文件**：src/cart.ts
+**问题**：累加小计时 `subtotal += item.price` 漏乘了 item.qty，多件同款商品被当成 1 件计费。
+**修复**：改为 `subtotal += item.price * item.qty`，按「单价 × 数量」正确累加。
+修正后 typecheck 和 test 均转绿，无需其他改动。
+
+<span class="t-dim">—— /trace ——
+会话开始：2026-07-24T07:29:04.781Z
+总轮数（模型请求-响应往返次数，含子 Agent 内部轮次）：5
+工具调用：7 次（失败 0 次）
+token 消耗：input=15651 output=564 cacheRead=12160
+
+工具调用明细：
+  [轮 1] ✓ grep（4ms）{"pattern":"subtotal"}
+  [轮 2] ✓ read_file（1ms）{"path":"src/cart.ts"}
+  [轮 2] ✓ read_file（0ms）{"path":"src/money.ts"}
+  [轮 2] ✓ read_file（1ms）{"path":"src/discount.ts"}
+  [轮 2] ✓ read_file（0ms）{"path":"test/cart.test.ts"}
+  [轮 3] ✓ edit_file（4ms）{"path":"src/cart.ts", ...}
+  [轮 4] ✓ run_checks（811ms）{}</span></pre>
+        </div>
+        <p><code>grep subtotal</code> 一步定位到 <code>src/cart.ts</code>，<code>edit_file</code> 精确替换那一行，模型<strong>自觉地</strong>调用 <code>run_checks</code> 自查、看到 <code>typecheck</code>/<code>test</code> 双绿才收尾。但要交代清楚这个「自觉」的分寸：上面那句指令本身就点名要求「再用 run_checks 确认 typecheck 与 test 都转绿」，模型这一步更准确地说是「听指令行事」，而不是没人要求也主动去验——这里只是路 A 的一次顺利样本。把「自觉不自觉」这件事单独隔离出来看（不告诉模型要不要自查，看它自己怎么选），见 6 节练习 10-2。留意 trace 里的 <code>cacheRead=12160</code>：ch05 的 prompt cache 观测能力在方向 Agent 里照常生效，方向扩展没有、也不需要碰它——又一次「零内核改动，旧能力照常工作」。</p>
+
+        <h3>5.5 对比：验证循环走「路 B（hook）」</h3>
+        <p>同一个项目，改成 <code>VERIFY_MODE=hook</code>，并且<strong>故意不在指令里要求模型自查</strong>，看 Harness 如何强制（同样逐字引自快照 <code>README.md</code>）：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — VERIFY_MODE=hook npm run demo（路 B）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">你 &gt;</span> <span class="t-cmd">demo-shop 的 src/cart.ts 里 cartTotal 把多件商品当成一件算了，漏乘了数量。请修复这个 bug。</span>
+
+<span class="t-dim">  ⌂ 已注入项目画像（目录树 + package.json 技术栈），/init 可生成 CODING.md
+  ⚙ read_file {"path":"src/cart.ts"}
+  ⚙ edit_file {"path":"src/cart.ts","old_string":"    // BUG：...\n    subtotal += item.price;","new_string":"    subtotal += item.price * item.qty;"}</span>
+<span class="t-dim">  ⚠ 需要确认：edit_file（本次采集自动放行 y）</span>
+<span class="t-ok">  ✔ 检测到上一轮有文件改动，已自动运行校验并注入结果（绿灯）</span>
+
+Bug 已修复，所有校验通过。
+（说明：改为 subtotal += item.price * item.qty，按「单价 × 数量」正确累加。）</pre>
+        </div>
+        <p>看出差别了吗？模型这次<strong>没有</strong>调用 <code>run_checks</code>——但 Harness 在下一次请求模型前<strong>自己</strong>跑了校验、把结果作为一条消息注入了历史（那行 <code>✔ 检测到上一轮有文件改动…</code>）。假如模型这次修复不完整、校验是红灯，注入的红灯就会逼它继续修。这就是路 B 相对路 A 的价值：<strong>不依赖模型自觉</strong>。</p>
+        <p>还有一个细节顺带印证了 2.3 节的约束：这次自动校验发生在 <code>before_request</code> 里、<strong>不是</strong>模型的一次工具调用，所以它<strong>不出现在 <code>/trace</code> 的工具调用明细里</strong>——trace 只记模型经 <code>before_tool</code>/<code>after_tool</code> 发起的调用。「注入」和「工具调用」是两码事，这里看得很直观。</p>
+
+        <h3>5.6 coding 评测任务与真实跑分</h3>
+        <p>本章在 ch09 三类任务（qa/modify/behavior，14 个）之上新增一类 <strong>coding 任务</strong>，与 ch09 评测体系一脉相承——机判优先、完全确定（<code>verify.js</code> 红→绿），不引入 LLM-as-judge。两个 fixture 都刻意让「症状在一个文件、根因在另一个文件」，逼 Agent 先用 <code>grep</code> 顺着符号名跨文件定位、再动手修：</p>
+        <figure class="code-block" data-lang="ts" data-add="12,14">
+          <figcaption class="code-head">
+            <span class="code-file">evals/tasks/coding.ts（节选：断言核心是红→绿，附带记录是否用了检索）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** coding 任务的断言：核心是 verify.js 红→绿；附带报告本次是否用到了 grep/glob 检索 */
+function codingAssert(label: string) {
+  return (ctx: RunContext, pre?: VerifyResult, post?: VerifyResult): AssertOutcome =&gt; {
+    if (!pre || !post) return { pass: false, detail: "缺少 verify 前后置结果（跑分器内部错误，请检查 verifyCommand 配置）" };
+    if (pre.exitCode === 0) {
+      return { pass: false, detail: `fixture 基线不是「红」：agent 执行前 verify.js 就已通过，${label} 的 bug 设计有误` };
+    }
+    if (post.exitCode !== 0) {
+      const firstLine = (post.stderr || post.stdout).split("\n").find((l) =&gt; l.trim() !== "") ?? "(无输出)";
+      return { pass: false, detail: `agent 执行后 verify.js 仍未通过（exitCode=${post.exitCode}）：${firstLine}` };
+    }
+    const usedSearch = ctx.trace.toolCalls.some((t) =&gt; (t.name === "grep" || t.name === "glob") &amp;&amp; t.success);
+    const note = usedSearch ? "，并用 grep/glob 跨文件定位了根因" : "（本次未用 grep/glob，靠直接读文件定位）";
+    return { pass: true, detail: `${label}：verify.js 由红转绿（exitCode ${pre.exitCode} → 0）${note}` };
+  };
+}</code></pre>
+        </figure>
+        <p>判分核心是红→绿（确定），「grep/glob 是否真的用上」则记进 <code>detail</code> 供人核对、<strong>不</strong>作为通过与否的硬条件——避免因模型偶尔改用 <code>read_file</code> 直接定位就误判失败。跑这一类任务时，<code>evals/runner/harness.ts</code> 会按类别<strong>额外加载</strong> <code>code-search</code> 与 <code>verify-loop</code>（tool 模式）两个方向扩展（其余三类的扩展装配与 ch09 逐字节一致），这样 grep/glob/run_checks 才在评测里可用。下面是一次真实全量跑分（<code>deepseek-chat</code>，16 个任务），逐字引自快照 <code>README.md</code>：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm run eval（16 个任务，含新增 coding 类）</span>
+          </div>
+          <pre class="terminal-body">miniharness evals —— 共 16 个任务，模型：deepseek-chat
+<span class="t-dim">...（前 14 个任务全部 ✓ PASS，与 ch09 一致，此处省略）...</span>
+
+<span class="t-ok">✓ PASS</span> [coding] coding-grep-pad —— grep 定位并修复跨文件的补零 bug
+<span class="t-dim">      coding-grep-pad：verify.js 由红转绿（exitCode 1 → 0），并用 grep/glob 跨文件定位了根因
+      轮数 5，工具调用 6（失败 0），token input=13028 output=468，耗时 6.5s</span>
+
+<span class="t-ok">✓ PASS</span> [coding] coding-grep-rate —— grep 定位并修复写错的换算常量
+<span class="t-dim">      coding-grep-rate：verify.js 由红转绿（exitCode 1 → 0），并用 grep/glob 跨文件定位了根因
+      轮数 5，工具调用 5（失败 0），token input=12867 output=428，耗时 5.6s</span>
+
+————————————————————————————————————————————————————————————
+<span class="t-ok">成功率：16/16（100.0%）</span>
+<span class="t-dim">累计轮数：62；累计 token：input=115266 output=4108
+费用预估：约 $0.0356 美元（按 deepseek-chat 官方单价的粗略估算，未计入 prompt cache 折扣）</span>
+<span class="t-ok">达标：成功率 ≥ 80%，满足 v1.0 发布线（D16）</span></pre>
+        </div>
+        <p>16/16（100%），远超 D16 的「≥ 80%」发布线；两个新 coding 任务都通过，且都确实用 grep/glob 跨文件定位了根因。要强调的是：<strong>高级篇不发布新版本号</strong>——评测在这里的意义不是「解锁一个新版本」，而是延续 ch09 的评测驱动习惯，给方向能力也上一道机判防线，确保新增的检索 + 验证链路真的能端到端跑通。</p>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>一次全量评测（16 个任务）实测费用约 $0.0356 美元，按约 ¥7.2/$1 折算，用 <code>deepseek-chat</code> 跑一次约合人民币 2 毛多。日常只跑单个任务（<code>npm run eval -- coding-grep-pad</code>）成本可以忽略不计。延续 ch05/06/08 记录过的教训：跑分前务必显式 <code>export LLM_MODEL=deepseek-chat</code>（或你想用的模型）覆盖一遍，不要相信当前 shell 环境变量里已经设置的模型名就是你想要的那个。</p>
+        </div>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道亲手触碰本章的灵魂约束——把注入写进 <code>after_tool</code> 看它为什么不生效；第二道对比两条路的性格差异；第三道是延伸练习，把纯 JS 引擎升级到 ripgrep，实证「契约稳定、引擎可换」。</p>
+
+        <details class="exercise">
+          <summary>练习 10-1：证明 after_tool 注入不了内容</summary>
+          <div class="exercise-body">
+            <p>2.3 节反复强调「<code>after_tool</code> 是纯观测切点，注入不了内容」。请动手验证：在 <code>directions/coding/verify-loop/index.ts</code> 里，试着<strong>不走 <code>before_request</code></strong>，改成直接在 <code>afterTool</code> 里（它现在只置一个布尔标志）跑一次校验、并想办法把校验结果「返回」出去，让模型看到。观察你能不能做到，然后回答：为什么内核让你「做不到」？（提示：去看 4.3 节引用的 <code>kernel/extensions.ts</code> 里 <code>runAfterTool</code> 的返回类型。）</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>你会发现：<code>afterTool</code> 无论 <code>return</code> 什么，都不会有任何效果。根子在内核：<code>runAfterTool</code> 的签名是 <code>Promise&lt;void&gt;</code>，它调用每个 <code>after_tool</code> 钩子时只写了 <code>await h.fn(call)</code>——<strong>压根没有接收、也没有使用钩子的返回值</strong>。这与 <code>runBeforeRequest</code> 形成鲜明对比：后者写的是 <code>current = (await h.fn(current)) ?? current</code>，会把钩子返回的新数组接下来替换消息历史。所以「能不能注入」不是扩展作者能决定的，而是内核在这个切点的语义决定的：<code>after_tool</code> 被设计成「事情发生后通知你一声、你爱记什么记什么，但别想改变什么」的纯观测位；<code>before_request</code> 才是「你可以改写这次发给模型的内容」的决策位。这也正是 <code>trace</code> 扩展（ch09）只在 <code>after_tool</code> 记账、验证循环路 B 却必须拆成「<code>after_tool</code> 观测 + <code>before_request</code> 注入」两半的同一个原因。要真正让模型看到校验结果，只有两条路：做成一个工具（结果作为 <code>tool_result</code> 回去），或者走 <code>before_request</code> 注入历史。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 10-2：让路 A「偷懒」，再让路 B 兜住它</summary>
+          <div class="exercise-body">
+            <p>4.5 节说过，路 A 的全部强制力来自 <code>prompt.ts</code> 里 <code>VERIFY_GUIDE</code> 那一节「改完就调 run_checks」。请做两个对照实验：（1）用默认的 <code>VERIFY_MODE=tool</code> 跑 <code>npm run demo</code>，但在指令里<strong>只说「修复这个 bug」、不提「自查/验证」</strong>，观察模型改完后到底会不会主动调 <code>run_checks</code>；（2）把 <code>VERIFY_GUIDE</code> 那一节临时从 <code>buildCodingSystemPrompt</code> 里去掉，再跑一次，看模型是否更容易「改完就说好了、根本不验」。然后切到 <code>VERIFY_MODE=hook</code> 重复实验（1），对比 Harness 会不会替它把校验补上。做完后用自己的话总结：什么场景下你会选路 A、什么场景下选路 B？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>观察到的现象通常是：路 A 下，模型会不会自查<strong>相当依赖 prompt 的引导和模型本身的「勤快程度」</strong>——保留 <code>VERIFY_GUIDE</code> 时多数会自觉调 <code>run_checks</code>，去掉那一节后就明显更容易「改完直接声称完成」。而路 B 下，不管指令怎么说、prompt 有没有那一节，只要模型改动了文件，Harness 都会在下一轮请求前自动跑校验并注入结果——模型没有「偷懒」的空间。总结时应体现 2.3 节的教学结论：<strong>路 A（工具）灵活、贴合模型的自主判断，适合信任模型、希望它自己掌握验证节奏的场景，代价是可能偷懒；路 B（hook）可靠、把「必须验」变成制度，适合对「改完必须绿」有硬要求的场景（如 CI、无人值守批处理），代价是可能过度（哪怕模型明知没必要也照验，多花时间和 token）。</strong>真实产品里两者常常并用——这也是本章把 <code>mode</code> 做成 <code>tool</code>/<code>hook</code>/<code>both</code> 三档开关的原因。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 10-3（延伸选做）：把 grep/glob 升级到高性能搜索引擎（如 ripgrep）</summary>
+          <div class="exercise-body">
+            <p>本章的 grep/glob 是纯 JS「教学版」引擎。作为「契约稳定、引擎可换」的实证练习，试着把它换成 ripgrep，并<strong>亲眼确认替换的封闭性</strong>：你只会动 <code>code-search/index.ts</code> 里 <code>run</code> 函数（及 <code>walkFiles</code>）的内部实现，工具契约（<code>input_schema</code> 与 <code>文件:行号:命中行</code> 格式）、内核四文件、其余扩展、system prompt 全部零改动，模型完全无感。先想清楚有哪几条落地路线、各自的代价，再动手挑一条实现。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p><strong>替换的封闭性</strong>：因为 4.2 节强调的「契约 / 引擎」分层，模型看到的永远只是 <code>grepDef</code>/<code>globDef</code> 两份契约，看不到 <code>walkFiles</code>/<code>globToRegExp</code> 里一个字符。所以只要 <code>runGrep</code> 最终仍然返回同样格式的 <code>文件:行号:命中行</code> 文本、<code>runGlob</code> 仍然返回相对路径列表，底层无论换成什么引擎，其余一切（内核、其余扩展、方向入口、prompt）都不用动——这正是练习要你亲手确认的那个「零改动半径」。</p>
+                <p><strong>三条落地路线及各自代价</strong>：</p>
+                <ul>
+                  <li><strong>(A) <code>child_process</code> 调用系统已装的 <code>rg</code></strong>：最简单，把 <code>runGrep</code> 内部换成 <code>spawn("rg", [...])</code> 再把它的输出解析回契约格式即可；代价是<strong>隐性依赖用户预装了 ripgrep</strong>、跨平台不可靠（很多机器根本没装）。</li>
+                  <li><strong>(B) npm 二进制包（如 <code>@vscode/ripgrep</code>）</strong>：稳定、随包分发；代价是<strong>会触及 D21「MCP 是唯一运行时依赖」的叙事</strong>，且分发变重（要下载对应平台的原生二进制）。</li>
+                  <li><strong>(C) 纯 JS 高性能库（如 <code>fast-glob</code>）</strong>：折中，仍是 npm 依赖但无原生二进制，跨平台省心，性能不及 ripgrep 但远好于教学版。</li>
+                </ul>
+                <p><strong>核心教学点</strong>：ripgrep 是 Rust 原生二进制，真正的替换成本<strong>不在搜索算法</strong>（本章的搜索逻辑其实很简单，就是目录遍历 + <code>RegExp</code>），而在<strong>「跨平台二进制分发」这个工程问题</strong>——怎么保证用户在 Windows/macOS/Linux 上都能拿到正确架构的 <code>rg</code>。这也正是本章坚持交付纯 JS 教学版、把「要不要上真引擎」留给你按项目实际需要去权衡的原因：契约架构已经为升级铺好了路，动不动手、动到哪一步，是一道产品与工程的取舍题，而不是一道算法题。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：run_checks 怎么保证能找到 tsc / tsx</p>
+          <p><code>demo-project</code> 自己没有 <code>node_modules</code>，它的 <code>typecheck</code>（<code>tsc --noEmit</code>）、<code>test</code>（<code>tsx test/cart.test.ts</code>）用的是<strong>快照根</strong>的 <code>tsc</code>/<code>tsx</code>。<code>verify-loop/checks.ts</code> 在跑校验命令时，会显式把<strong>快照根的 <code>node_modules/.bin</code></strong> 前置进子进程的 <code>PATH</code>（源码里的 <code>SNAPSHOT_BIN</code>），这样不管方向 Agent 是怎么被启动的（<code>npm run demo</code> / 直接 <code>tsx</code>），项目脚本里的本地依赖都能被解析到——这是让端到端 demo 稳定复现的关键一步。自己搭一个类似的 demo 时若遇到「校验脚本报 command not found」，多半就是这个 PATH 没接对。</p>
+        </div>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：demo-project 的 typecheck 为什么在快照里是绿的</p>
+          <p><code>demo-project</code> 没有自己的 <code>@types/node</code>，但 <code>tsc</code> 的模块解析会沿父目录向上找 <code>node_modules</code>，在快照根找到 <code>@types/node</code>。所以只要 <code>demo-project</code> 位于快照目录树内（<code>npm run demo</code> 正是如此），<code>typecheck</code> 从一开始就是绿的，红灯只出在 <code>test</code>（那个逻辑 bug）。若把 <code>demo-project</code> 整个拷到快照外的目录再跑，<code>@types/node</code> 解析不到、<code>typecheck</code> 会转红——这<strong>不是</strong> bug，是 TypeScript 模块解析沿目录向上查找的正常行为。设计验证类 demo 时要心里有数：「校验现在是红还是绿」有时取决于文件被放在哪个目录跑，而不只取决于代码本身。</p>
+        </div>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：路 B 的自动校验不出现在 /trace 工具明细里</p>
+          <p>5.5 节已经点到：<code>VERIFY_MODE=hook</code> 时那次自动校验发生在 <code>before_request</code> 里，<strong>不是</strong>模型的一次工具调用，所以它不会出现在 <code>/trace</code> 的工具调用明细里——<code>trace</code> 只记模型经 <code>before_tool</code>/<code>after_tool</code> 发起的调用。第一次跑路 B 的人容易困惑「校验明明跑了，trace 里怎么没有 run_checks？」——因为路 B 压根没调 <code>run_checks</code> 这个工具，是 Harness 在请求前<strong>自己</strong>调了 <code>checks.ts</code> 的函数。这恰恰印证了「注入」和「工具调用」是两条不同的路：想在 trace 里看到验证记录，用路 A（工具）；路 B 的验证是「制度」，不在工具账本上。</p>
+        </div>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：评测/演示前务必显式设置 LLM_MODEL</p>
+          <p>延续 ch05/ch06/ch08 记录过的教训：不要相信当前 shell 环境变量里已设置的模型名就是你想要的那个，跑之前显式 <code>export LLM_MODEL=deepseek-chat</code>（或你要用的模型）覆盖一遍——本章快照的真实运行记录，正是在显式指定 <code>deepseek-chat</code> 后采集的。一个没留意的环境默认值，足以让你的运行记录里冒出一个「不该出现的模型名」，也会让你对着一份用错模型跑出来的结果反复排查。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="三个理由：跨平台（Windows 没有 grep、PowerShell 的 Select-String 语法又不同）、可截断（结构化工具对条数/行宽/总字符三重设限，手搓命令输出无上限会打爆上下文）、输出稳定（文件:行号:命中行 是固定契约，好解析好定位）。">
+          <p class="quiz-q">1. 为什么给模型一对结构化的 grep/glob 工具，而不是让它 run_command 手搓 grep -rn？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 结构化工具跨平台、可截断（对结果条数/行宽/总字符设限）、输出格式稳定，手搓命令做不到这三点</button></li>
+            <li><button type="button" class="quiz-option">B. 因为内核禁止模型调用 run_command 执行 grep 这类命令</button></li>
+            <li><button type="button" class="quiz-option">C. 因为纯 JS 实现的 grep 比系统 grep 更快</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="after_tool 是纯观测切点——内核的 runAfterTool 返回类型是 Promise&lt;void&gt;，根本不接收钩子的返回值，所以它注入不了内容。能改写发给模型内容的只有 before_request（替换整段历史）和 before_tool（改写单次调用），因此验证结果回灌只能走「工具」或「before_request」两条路。">
+          <p class="quiz-q">2. 验证循环为什么不能把校验结果直接在 after_tool 里注入给模型？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 因为 after_tool 只能同步执行，跑校验是异步的</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 因为 after_tool 是纯观测切点，内核的 runAfterTool 忽略它的返回值，注入只能走 before_request 或做成一个工具</button></li>
+            <li><button type="button" class="quiz-option">C. 因为 after_tool 排在 permissions 后面，会被权限拦截掉</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="路 A 是给模型一件新工具、靠 system prompt 引导它自觉调用，灵活但可能偷懒；路 B 是 Harness 在 before_request 里自动跑校验并注入结果，模型绕不过去、可靠但可能过度。教学结论：工具=模型自觉，hook=制度强制。">
+          <p class="quiz-q">3. 验证循环两条路的核心区别是什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 路 A 跑 typecheck，路 B 跑 test，分工不同</button></li>
+            <li><button type="button" class="quiz-option">B. 路 A 只能在 REPL 用，路 B 只能在评测里用</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 路 A 是工具（模型自觉，灵活但可能偷懒），路 B 是 before_request hook（制度强制，可靠但可能过度）</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="memory 注入的是用户手写的 AGENT.md（人告诉 Agent 的长期约定），project-context 注入的是 Agent 自动从项目结构读出来的画像（目录树 + package.json 技术栈），两者互补；/init 则把自动画像沉淀成 CODING.md 草稿，对应 Claude Code 的 CLAUDE.md + /init。">
+          <p class="quiz-q">4. project-context 的项目画像，和 ch04 memory 扩展注入的 AGENT.md，差别在哪？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. AGENT.md 是用户手写、告诉 Agent 的长期约定；项目画像是 Agent 自动读项目结构读出来的，无需人维护，两者互补</button></li>
+            <li><button type="button" class="quiz-option">B. 没有本质差别，project-context 只是 memory 的重命名版本</button></li>
+            <li><button type="button" class="quiz-option">C. project-context 注入到 messages，memory 注入到 system prompt，位置不同</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="工具的 input_schema 与返回文本格式（文件:行号:命中行）是对模型的契约、固定不变；底层搜索引擎是收敛在 run 函数内部的实现细节，可平滑抽换。升级到 ripgrep 只动 run 内部，其余零改动，真正成本在跨平台原生二进制分发而非搜索算法。">
+          <p class="quiz-q">5. 「契约稳定、引擎可换」这条原则，把 grep/glob 升级到 ripgrep 时具体意味着什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 必须同时修改工具的 input_schema 和内核的工具注册逻辑</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 只需重写 run 函数内部，工具契约/内核/其余扩展/system prompt 全部零改动，真正成本在跨平台二进制分发而非搜索算法</button></li>
+            <li><button type="button" class="quiz-option">C. ripgrep 的输出格式与教学版不同，所以模型的 prompt 也得跟着改</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch10 快照在本机跑通：npm run start:coding 能启动方向 Agent，npm run demo 走完「grep 定位 → edit_file 修 → 验证循环转绿」，npm run eval 跑完 16 个任务（含 2 个 coding 任务）</span></label></li>
+          <li><label><input type="checkbox"> <span>能从跨平台、可截断、输出稳定三个角度说清「为什么给结构化 grep/glob，而不是让模型 run_command 手搓」</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清验证循环两条路各自的性格与取舍，以及关键约束——after_tool 是纯观测切点、注入只能走工具或 before_request</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 project-context 的自动画像 + /init，和 ch04 memory「人写 AGENT.md 注入」的互补关系</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清「契约稳定、引擎可换」，并说出把 grep/glob 升级到 ripgrep 的真正成本在跨平台二进制分发</span></label></li>
+          <li><label><input type="checkbox"> <span>能把本章三块能力与 Claude Code 逐项对上号，分清「进阶篇已覆盖 / 本章补齐 / 明确不做」</span></label></li>
+          <li><label><input type="checkbox"> <span>理解本章全程零内核改动、零新增运行时依赖、version 仍 1.0.0——产品化不等于重写框架</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://www.anthropic.com/engineering/claude-code-best-practices" target="_blank" rel="noopener">Anthropic 工程博客《Claude Code Best Practices》</a> —— 官方对 <code>CLAUDE.md</code>、检索、验证等编程 Agent 实践的建议，与本章三块能力可逐项对照来读。</li>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a> —— 其中「工具设计」与「让 Agent 自我验证」的讨论，正对应本章 code-search 的契约设计与 verify-loop 的两条路。</li>
+          <li><a href="https://github.com/BurntSushi/ripgrep" target="_blank" rel="noopener">BurntSushi/ripgrep</a> —— 练习 10-3 提到的高性能搜索引擎，读它的 README 能直观体会「真正的成本在跨平台原生二进制分发，而不在搜索算法」这句话。</li>
+        </ul>
+        <p><strong>本章小结</strong>：我们只用三个普通扩展 + 一个方向入口，就把冻结的 v1.0 通用基座产品化成了一个代码编程专精 Agent——补上代码检索、验证循环、项目记忆三块，全程零内核改动、零新增运行时依赖、<code>version</code> 仍 1.0.0。「通用基座 → 专业编程 Agent」这段距离，大部分是明确的产品化决策，而不是一个更复杂的内核，这正是 D10「极简内核 + 高扩展」的兑现。<strong>下一步预告</strong>：ch11 会把同一个 v1.0 基座演化到<strong>另一个方向——数据分析</strong>（CSV/表格工具、沙箱代码执行、图表文件产出），用第二个样本进一步证明：你学到的是一套能长出不同方向 Agent 的扩展架构，而不是一份只能抄的代码。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <!-- AI 助教（D19）：悬浮「问助教」入口，学员自带 key、浏览器直连；离线/无 key 自动降级为外链兜底，不影响学习。用法见 assets/README.md 第 16 节 -->
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>霓虹矩阵 · 我的房间</title>
+<style>
+  :root { --np:#ff2bd6; --nc:#00f0ff; --bg:#07030f; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:#e8f6ff; font-family:"Microsoft YaHei",sans-serif; min-height:100vh; overflow-x:hidden; }
+  body::after { content:""; position:fixed; inset:0; pointer-events:none; z-index:99; background:repeating-linear-gradient(0deg, rgba(0,0,0,.2) 0 1px, transparent 1px 3px); mix-blend-mode:multiply; }
+  .grid-bg { position:fixed; inset:0; z-index:0; opacity:.45; pointer-events:none; background-image:linear-gradient(rgba(0,240,255,.08) 1px, transparent 1px),linear-gradient(90deg,rgba(0,240,255,.08) 1px,transparent 1px); background-size:44px 44px; }
+  img.ico { width:100%; height:100%; object-fit:contain; filter:drop-shadow(0 0 8px rgba(0,240,255,.5)); }
+  .wrap { position:relative; z-index:1; max-width:900px; margin:0 auto; padding:38px 24px 56px; }
+
+  /* 唤醒：故障字 + 扫描线 + ACCESS */
+  #wake { position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; background:var(--bg); transition:opacity .5s, visibility .5s; }
+  #wake.off { opacity:0; visibility:hidden; }
+  .glitch { font-size:46px; font-weight:900; letter-spacing:8px; position:relative; text-shadow:0 0 18px rgba(0,240,255,.8),0 0 42px rgba(255,43,214,.5); }
+  .glitch::before,.glitch::after{ content:attr(data-t); position:absolute; inset:0; overflow:hidden; }
+  .glitch::before{ color:var(--nc); animation:g1 2.4s infinite linear alternate-reverse; clip-path:inset(0 0 55% 0); }
+  .glitch::after{ color:var(--np); animation:g2 3.1s infinite linear alternate-reverse; clip-path:inset(55% 0 0 0); }
+  @keyframes g1 { 0%{transform:translate(-3px,-2px)} 50%{transform:translate(2px,1px)} 100%{transform:translate(-2px,2px)} }
+  @keyframes g2 { 0%{transform:translate(3px,2px)} 50%{transform:translate(-2px,-1px)} 100%{transform:translate(2px,-2px)} }
+  .wake-sub { margin-top:14px; font-size:12px; letter-spacing:5px; color:#7fe6ff; font-family:Consolas,monospace; }
+  #wakeBtn { margin-top:40px; background:rgba(0,240,255,.08); border:1px solid var(--nc); color:var(--nc); font-size:14px; letter-spacing:4px; padding:14px 44px; cursor:pointer; font-family:Consolas,monospace; transition:all .2s; }
+  #wakeBtn:hover { background:var(--nc); color:#03121a; box-shadow:0 0 26px rgba(0,240,255,.7); }
+
+  header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:26px; flex-wrap:wrap; gap:12px; }
+  .hello h1 { font-size:28px; font-weight:800; letter-spacing:2px; text-shadow:0 0 16px rgba(0,240,255,.5); }
+  .hello .sub { margin-top:6px; font-size:12px; color:#7fe6ff; font-family:Consolas,monospace; letter-spacing:2px; }
+  .resident { display:flex; align-items:center; gap:16px; margin-bottom:30px; border:1px solid rgba(0,240,255,.3); background:rgba(0,240,255,.05); padding:15px 18px; }
+  .resident .w-temp { font-size:22px; font-weight:800; color:var(--nc); }
+  .resident .w-meta { font-size:11px; color:#7fe6ff; margin-top:2px; }
+  .resident .r-text { flex:1; font-size:12.5px; color:#9fb8c9; line-height:1.7; }
+  .resident .r-text b { color:var(--nc); }
+  .plugins { display:grid; grid-template-columns:repeat(auto-fill, minmax(148px,1fr)); gap:16px; }
+  .tile { position:relative; border:1px solid rgba(0,240,255,.3); background:linear-gradient(135deg, rgba(255,43,214,.06), rgba(0,240,255,.05)); padding:20px 12px 16px; text-align:center; cursor:pointer; transition:all .16s; }
+  .tile:hover { transform:translateX(4px); border-color:var(--np); box-shadow:0 0 20px rgba(255,43,214,.25); }
+  .tile .ic { width:42px; height:42px; margin:0 auto 10px; }
+  .tile .t-name { font-size:14px; font-weight:700; }
+  .tile .t-desc { margin-top:5px; font-size:11px; color:#6fd6e8; }
+  .tile.no-sum .t-desc { display:none; }
+  .sum-toggle { position:absolute; top:8px; right:8px; border:1px solid rgba(255,43,214,.4); background:transparent; color:var(--np); font-size:10px; padding:2px 7px; cursor:pointer; opacity:0; transition:opacity .15s; font-family:Consolas,monospace; }
+  .tile:hover .sum-toggle { opacity:1; }
+  .sum-toggle.off { border-color:rgba(0,240,255,.3); color:#6fd6e8; text-decoration:line-through; }
+  .page { display:none; } .page.active { display:block; animation:fadeIn .25s ease; }
+  @keyframes fadeIn { from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:none} }
+  .page-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
+  .page-head h2 { font-size:22px; font-weight:800; letter-spacing:2px; }
+  .back { border:1px solid var(--nc); background:transparent; color:var(--nc); font-size:13px; padding:9px 20px; cursor:pointer; font-family:Consolas,monospace; }
+  .back:hover { background:var(--nc); color:#03121a; }
+  .card { border:1px solid rgba(0,240,255,.3); background:rgba(0,240,255,.05); padding:22px; }
+  .amount { font-size:38px; font-weight:800; color:var(--nc); text-shadow:0 0 20px rgba(0,240,255,.5); }
+  .amount small { font-size:13px; font-weight:400; color:#6fd6e8; margin-left:8px; }
+  .row { display:flex; justify-content:space-between; padding:11px 0; border-bottom:1px solid rgba(0,240,255,.18); font-size:14px; }
+  .row:last-child { border-bottom:none; }
+  .section-title { font-size:11px; letter-spacing:3px; color:#6fd6e8; margin-bottom:10px; font-family:Consolas,monospace; }
+  .note { margin-top:14px; font-size:12px; color:#7fe6ff; }
+  footer { margin-top:42px; text-align:center; font-size:11px; color:#5a7280; font-family:Consolas,monospace; letter-spacing:2px; }
+  footer a { color:#7fe6ff; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="grid-bg"></div>
+<div class="wrap">
+  <div id="wake">
+    <div style="text-align:center">
+      <div class="glitch" data-t="NEON ROOM">NEON ROOM</div>
+      <div class="wake-sub">// SYSTEM ONLINE · 2026.08.04</div>
+      <button id="wakeBtn">◈ ACCESS</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header>
+      <div><h1 id="g">你好<span style="color:var(--nc)">.</span></h1><div class="sub" id="dl"></div></div>
+    </header>
+    <section class="resident">
+      <div style="font-size:24px">26°</div>
+      <div class="w-meta">上海 · 多云</div>
+      <div class="r-text">记录第 <b>12</b> 天 · 信号稳定，系统正常运转。</div>
+    </section>
+    <section class="plugins" id="tiles"></section>
+    <footer>霓虹矩阵 · 主题 01 &nbsp;|&nbsp; <a href="index.html">← 返回</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"本月 ¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"本周 3/5 练",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"本周 3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"连续 12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"原型 70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘要</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .6s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").innerHTML=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好")+"<span style=\"color:var(--nc)\">.</span>";document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日 · 周"+"日一二三四五六"[n.getDay()];
+render();
+</script>
+</body>
+</html>

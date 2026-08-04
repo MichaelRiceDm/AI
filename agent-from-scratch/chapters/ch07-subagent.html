@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch07 规划与 Subagent · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch07-subagent" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">进阶篇 · ch07 · miniharness v0.6</p>
+          <h1>规划与 Subagent</h1>
+          <p class="chapter-meta">本章产出：extensions/subagent（write_todos 待办拆解工具 + dispatch_subagent 只读子 Agent 编排）＝ miniharness v0.6（快照 code/ch07-v0.6）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于第 06 章</p>
+          <p>本章快照的 <code>kernel/</code> 四文件、<code>extensions/file-tools/</code>、<code>extensions/memory/</code>、<code>extensions/context/</code>、<code>extensions/permissions/</code>、<code>prompts.ts</code>，同<a href="ch06-permissions.html">第 06 章《权限与安全》</a>的 v0.5 快照<strong>逐字节一致</strong>——确认机制、allowlist/denylist、提示注入防护在那一章已有完整拆解，本章不再重复。本章新增的一切都集中在一个新目录：<code>extensions/subagent/</code>（三个文件，共 266 行），加上 <code>main.ts</code> 一处不得不做的结构性调整。</p>
+        </div>
+
+        <p>这一章要兑现一句挂了整整三章的伏笔。第 03 章内核冻结定稿时，<code>Agent</code> 构造器悄悄留了一个从未被真正传值使用的可选参数 <code>allowedTools</code>，注释写着「为第 07 章『只读子 Agent』预留」；第 06 章专门用一整节（2.3）划清它和 permissions 规则表的边界，反复强调「本章未使用，为第 07 章只读子 Agent 预留」，却始终没有机会让它真正发挥作用。本章要做两件相关但独立的事：给模型一个「先拆解任务、再动手做」的习惯（<code>write_todos</code>），以及第一次真正把 <code>allowedTools</code> 传上值——派生一个只能看、不能动手的子 Agent，去独立完成一件子任务（<code>dispatch_subagent</code>）。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：学会用 <code>write_todos</code> 把复杂任务的拆解过程变成一份看得见的待办清单，并用 <code>dispatch_subagent</code> 派生一个能力可收窄的子 Agent 去独立完成子任务，理解「上下文隔离」具体隔离了什么、又没有隔离什么。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch07-v0.6</code>：完整走一遍「<code>write_todos</code> 拆解 → <code>/todos</code> 查看 → <code>dispatch_subagent</code> 派生只读子 Agent 调查目录 → 汇总结果 → 继续完成剩余待办」这条编排链路；</li>
+          <li>能说清 <code>allowedTools</code> 从第 03 章内核冻结起就已预留、此后两章为什么一直没有用上、本章又是怎样第一次真正传值构造出「只读子 Agent」的；</li>
+          <li>能用真实 token 数字说清「上下文隔离」具体隔离了什么——子 Agent 内部达到的请求峰值，与主 Agent 紧接着下一轮请求的实际涨幅，两者对不上号，恰恰是隔离生效的证据；</li>
+          <li>能说清 <code>FORBIDDEN_FOR_SUBAGENT</code> 这条硬编码防线，与 ch03/ch06 已经建立起来的「构造时白名单过滤 + 执行侧兜底拦截」是同一套纵深防御思路的复用；</li>
+          <li>能说清 <code>write_todos</code> / <code>dispatch_subagent</code> 为什么每次调用都会触发人工确认，这是权限体系接纳新工具时的自然结果，不是 bug。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 从「边想边做」到一份看得见的清单：为什么需要显式拆解任务</h3>
+        <p>前六章的 Agent 拿到一个复杂任务后，做法都是「边想边做」：模型自己在推理过程里默默规划步骤，一步步调用工具，用户看不见它心里那份计划长什么样，模型自己也容易在多轮工具调用之后忘了还有哪些事没做——这在任务步骤一多时是真实的失败模式：漏掉一步、重复做一步、或者半途偏离最初的目标。<code>write_todos</code> 解决的正是这个问题：让模型在动手之前，先把任务拆解成一份清单提交给 Harness，Harness 把它原样存起来、原样打印出来。这不是让 Harness 替模型做规划——规划依然完全是模型的工作——而是把「模型脑子里那份隐式的任务分解」变成「一份所有人都能看见的显式清单」：模型自己每一轮都能在对话历史里看到上一次提交的清单，据此判断该做哪一步了；用户也能随时用 <code>/todos</code> 查看进度，而不必等到任务全部结束才知道 Agent 做了些什么。这与 Claude Code 的 <code>TodoWrite</code> 工具是同一款设计思路。</p>
+
+        <h3>2.2 上下文隔离：子 Agent 的「心路历程」为什么不出现在主 Agent 的历史里</h3>
+        <p><code>dispatch_subagent</code> 做的事情，字面意义上就是 <code>new</code> 一个 <code>kernel/agent.ts</code> 的 <code>Agent</code> 实例：给它自己的 system prompt、给它一份（通常收窄过的）<code>allowedTools</code>，把一句任务描述当作它唯一的一条用户输入，等它自己跑完整个循环，只取出它最终的文本回答。</p>
+        <p>「上下文隔离」这个术语听起来抽象，但它的真相很朴素：子 Agent 的 <code>messages</code> 数组是它自己 <code>new</code> 出来的、全新的私有状态，跟主 Agent 的 <code>messages</code> 完全是两个对象，没有任何共享或拷贝。子 Agent 内部产生的每一轮工具调用、每一次模型往返，都只活在它自己的 <code>messages</code> 里；<code>dispatchSubagent</code> 函数跑完之后，这个实例就没有任何变量再引用它了，会被垃圾回收。主 Agent 从始至终只看到 <code>dispatch_subagent</code> <strong>这一次</strong>工具调用的最终 <code>tool_result</code>——中间过程消失得干干净净。</p>
+        <svg viewBox="0 0 940 300" role="img" aria-label="上下文隔离示意：主 Agent 的 messages 数组通过 dispatch_subagent 工具调用派生一个全新的子 Agent 实例；子 Agent 拥有自己独立的 messages 数组，内部完整地走完 session_start、list_files、read_file 等若干轮工具调用；子 Agent 跑完后，主 Agent 只拿到它最终的文本结论，并把这条结论作为 tool_result 回填进自己的 messages 数组——子 Agent 内部的每一轮中间过程都没有进入主 Agent 的历史">
+          <rect class="diagram-box" x="10" y="90" width="220" height="80" rx="10"/>
+          <text class="diagram-text" x="120" y="122" text-anchor="middle" font-size="13">主 Agent</text>
+          <text class="diagram-text-dim" x="120" y="144" text-anchor="middle" font-size="11">messages[]：跨多轮 run 长期累积</text>
+
+          <line class="diagram-line" x1="230" y1="130" x2="346" y2="130"/>
+          <polyline class="diagram-line" points="338,125 346,130 338,135" fill="none"/>
+          <text class="diagram-text-dim" x="288" y="115" text-anchor="middle" font-size="10.5">dispatch_subagent(task, allowed_tools?)</text>
+
+          <rect class="diagram-box-accent" x="348" y="30" width="264" height="200" rx="10"/>
+          <text class="diagram-text" x="480" y="58" text-anchor="middle" font-size="13">子 Agent（new Agent 实例）</text>
+          <text class="diagram-text-dim" x="480" y="82" text-anchor="middle" font-size="11">私有 messages[]：这次会话独占</text>
+          <text class="diagram-text-dim" x="480" y="102" text-anchor="middle" font-size="11">内部循环：session_start →</text>
+          <text class="diagram-text-dim" x="480" y="120" text-anchor="middle" font-size="11">list_files → read_file ×N → ……</text>
+          <text class="diagram-text-dim" x="480" y="142" text-anchor="middle" font-size="11">跑完即无人再引用这个实例</text>
+
+          <line class="diagram-line" x1="612" y1="130" x2="728" y2="130"/>
+          <polyline class="diagram-line" points="720,125 728,130 720,135" fill="none"/>
+          <text class="diagram-text-dim" x="670" y="115" text-anchor="middle" font-size="10.5">只取最终文本</text>
+
+          <rect class="diagram-box" x="730" y="90" width="200" height="80" rx="10"/>
+          <text class="diagram-text" x="830" y="122" text-anchor="middle" font-size="13">主 Agent</text>
+          <text class="diagram-text-dim" x="830" y="144" text-anchor="middle" font-size="11">tool_result 回填进 messages[]</text>
+
+          <text class="diagram-text-dim" x="470" y="270" text-anchor="middle" font-size="11">子 Agent 内部的每一轮工具调用、每一次模型往返，都只活在它自己的私有 messages[] 里——这就是「上下文隔离」的字面含义</text>
+        </svg>
+        <p>但「隔离」不是绝对的，如实说清楚这一点很重要：子 Agent 和主 Agent 用的是 <code>kernel/extensions.ts</code> 里<strong>同一份</strong>全局钩子注册表与工具注册表——D20 定稿已经明确「子 Agent 仍与父共享全局注册表，明确不做 per-agent 注册表」。这意味着子 Agent 调用工具时，一样会触发 permissions 扩展的 <code>before_tool</code> 裁决、一样会触发 memory 扩展的 <code>session_start</code>（会重新读一遍 <code>AGENT.md</code>，终端上会看到「已加载项目记忆」再打印一次）、一样会经过 context 扩展的 token 估算与压缩判断——这些扩展的内部状态是模块级闭包变量，子 Agent 和主 Agent 共用同一份，不做隔离。全课程只有「对话历史」这一样东西是真正按 Agent 实例隔离的，本章如实交代这一点，好过假装子 Agent 是一个完全独立的沙箱。第 5 节的真实运行记录会具体指出终端上哪些行属于子 Agent、用真实 token 数字验证「中间过程没有进入主 Agent 上下文」这句话到底意味着什么。</p>
+
+        <h3>2.3 allowedTools 承前启后：从预留参数到第一次真正传值</h3>
+        <p>第 03 章内核冻结时，<code>kernel/agent.ts</code> 的 <code>Agent</code> 构造器就已经带着这个可选参数：</p>
+        <p><code>constructor(private provider: LLMProvider, private system: string, private allowedTools?: string[]) {}</code></p>
+        <p>不传时（前六章的用法）全部注册工具可用；传入时本 Agent 只见到、只能执行名单内的工具。第 06 章 2.3 节专门画了一张图解释它和 permissions 规则表的边界，但那一章始终没有传这个参数——直到本章的 <code>dispatch.ts</code>：</p>
+        <p><code>const subagent = new Agent(options.provider, options.system, filtered);</code></p>
+        <p>这一行就是 <code>allowedTools</code> 第一次被真正传值使用的地方。<code>filtered</code> 是什么、怎么算出来的，是本节剩余部分与 3.2/3.3 节要讲的内容；这里先记住一件事：<code>allowedTools</code> 本身的语义（构造时白名单过滤 + 执行侧兜底拦截）在第 03 章冻结时就已经定型，本章不重新设计这套机制，只是第一次让它有活可干——4.2 节会完整回顾这套冻结语义在 <code>kernel/agent.ts</code> 里长什么样。</p>
+
+        <h3>2.4 纵深防御再登场：FORBIDDEN_FOR_SUBAGENT 与执行侧兜底</h3>
+        <p>「纵深防御」是本章对 ch06 那套「两层机制」「两道防线」（2.4/3.4 节：君子约定 + 硬约束兜底）的统一叫法——同一个思想，本章开始固定用这个说法，方便和更通用的安全设计词汇对上号。</p>
+        <p><code>dispatch.ts</code> 里有两个工具名，无论调用方（也就是主 Agent 里的模型）在 <code>allowed_tools</code> 参数里怎么请求，子 Agent 都拿不到：<code>dispatch_subagent</code> 本身（杜绝子 Agent 再派生子子 Agent）和 <code>write_todos</code>（待办列表是主 Agent 的规划工具，不该被子任务顺手改掉）。这条规则不是写在 system prompt 里的一句提醒，而是代码里一个硬编码的 <code>Set</code>：<code>FORBIDDEN_FOR_SUBAGENT</code>，在构造子 Agent 之前就把这两个名字从候选名单里过滤掉。</p>
+        <p>这套机制之所以称得上「纵深防御」，是因为它跟 ch03/ch06 已经建立起来的「构造时过滤 + 执行侧兜底」并不是两回事，而是同一套机制的复用：<code>FORBIDDEN_FOR_SUBAGENT</code> 过滤发生在<strong>构造 <code>Agent</code> 实例之前</strong>，被剔除的工具名根本进不了传给构造器的 <code>allowedTools</code> 数组，子 Agent 请求工具定义时（<code>availableTools()</code>）自然也就看不到它们——模型连这个工具存在都不知道，从源头上无从谈起调用。万一——纯粹的万一——子 Agent 仍然设法提议了一次名单之外的 <code>tool_use</code>（模型在没看到工具定义的情况下凭空生成了一个工具名，这是极小概率但不是零概率的事），<code>kernel/agent.ts</code> 里那段第 03 章就写好、本章第一次真正生效的白名单兜底代码依然会在执行前再拦一道，直接返回「不在允许工具清单内」的错误，连 <code>before_tool</code> 都不会走到。两层防线各自独立：一层决定模型「看不看得见」，一层兜住「万一看不见也硬调用」这种小概率情形——这正是第 06 章反复强调的立场：任何单点判断都会有失手的时候，纵深防御的价值就在于每一层都要能独立生效。</p>
+        <svg viewBox="0 0 940 300" role="img" aria-label="allowed_tools 从请求到真正下发经过的两层过滤：上方泳道是构造时——调用方在 dispatch_subagent 入参里请求的 allowed_tools，先经过 FORBIDDEN_FOR_SUBAGENT 过滤掉 dispatch_subagent 与 write_todos，再传入 new Agent 的构造器，availableTools() 只把过滤后的工具定义下发给模型，模型从一开始就看不到被剔除的工具；下方泳道是执行时——万一子 Agent 仍提议调用名单之外的工具，agent.ts 里 ch03 就写好的白名单兜底代码会在真正执行前再次核对，不在名单内直接拒绝，不会走到 before_tool">
+          <text class="diagram-text-dim" x="20" y="20" font-size="11">构造时：模型从一开始就看不到被剔除的工具</text>
+          <rect class="diagram-box" x="20" y="40" width="230" height="70" rx="10"/>
+          <text class="diagram-text" x="135" y="68" text-anchor="middle" font-size="12.5">调用方请求的 allowed_tools</text>
+          <text class="diagram-text-dim" x="135" y="88" text-anchor="middle" font-size="10.5">模型在入参里自己给的名单（可选）</text>
+
+          <line class="diagram-line" x1="250" y1="75" x2="288" y2="75"/>
+          <polyline class="diagram-line" points="280,70 288,75 280,80" fill="none"/>
+
+          <rect class="diagram-box-accent" x="290" y="40" width="280" height="70" rx="10"/>
+          <text class="diagram-text" x="430" y="68" text-anchor="middle" font-size="12.5">FORBIDDEN_FOR_SUBAGENT 过滤</text>
+          <text class="diagram-text-dim" x="430" y="88" text-anchor="middle" font-size="10.5">剔除 dispatch_subagent / write_todos</text>
+
+          <line class="diagram-line" x1="570" y1="75" x2="608" y2="75"/>
+          <polyline class="diagram-line" points="600,70 608,75 600,80" fill="none"/>
+
+          <rect class="diagram-box" x="610" y="40" width="310" height="70" rx="10"/>
+          <text class="diagram-text" x="765" y="61" text-anchor="middle" font-size="12">new Agent(provider, system, filtered)</text>
+          <text class="diagram-text-dim" x="765" y="82" text-anchor="middle" font-size="10.5">availableTools() 只下发这份名单里的定义</text>
+
+          <text class="diagram-text-dim" x="20" y="170" font-size="11">执行时：ch03 冻结、本章第一次真正生效的兜底代码</text>
+          <rect class="diagram-box" x="20" y="190" width="290" height="70" rx="10"/>
+          <text class="diagram-text" x="165" y="218" text-anchor="middle" font-size="12.5">子 Agent 提议 tool_use</text>
+          <text class="diagram-text-dim" x="165" y="238" text-anchor="middle" font-size="10.5">万一模型仍尝试调用名单外的工具</text>
+
+          <line class="diagram-line" x1="310" y1="225" x2="348" y2="225"/>
+          <polyline class="diagram-line" points="340,220 348,225 340,230" fill="none"/>
+
+          <rect class="diagram-box-accent" x="350" y="190" width="400" height="70" rx="10"/>
+          <text class="diagram-text" x="550" y="211" text-anchor="middle" font-size="12.5">agent.ts 执行侧兜底（kernel/agent.ts）</text>
+          <text class="diagram-text-dim" x="550" y="231" text-anchor="middle" font-size="10.5">不在 allowedTools 内：不执行、不问人，直接报错</text>
+          <text class="diagram-text-dim" x="550" y="249" text-anchor="middle" font-size="10.5">（无需走到 before_tool）</text>
+
+          <text class="diagram-text-dim" x="470" y="285" text-anchor="middle" font-size="11">两层各自独立：前者决定模型能不能「看见」，后者兜住万一「看不见也硬调用」的情况</text>
+        </svg>
+
+        <h3>2.5 与 ch06 permissions 的真实交互：为什么每次调用都会触发确认</h3>
+        <p>跑一遍本章快照，你会发现一个乍看像 bug 的现象：<code>write_todos</code> 明明只是往内存里存一份清单、完全不碰磁盘，<code>/permissions</code> 的规则表里却没有一条专门认识它，每次调用都会弹出「⚠ 需要确认」。这不是疏漏，而是第 06 章 <code>evaluatePolicy</code> 兜底逻辑的自然延伸：<code>extensions/permissions/policy.ts</code> 本章<strong>一个字都没有改动</strong>，它的默认规则表自然也不认识 <code>write_todos</code> / <code>dispatch_subagent</code> 这两个第 07 章才出现的新工具名。回顾第 06 章 4.3 节讲过的兜底规则——「全部规则都不命中时，默认转人工确认——『不认识的工具，宁可问一下』比默认放行更安全」——这两个新工具恰好踩中了这条兜底，于是每一次调用都会被问一遍。本章按硬性规则不修改 <code>policy.ts</code>（它被声明为「本章零改动」的冻结文件），选择保留这个真实但略显啰嗦的交互，而不是悄悄改一个不属于本章的文件——第 6 节练习 7-1 会让你亲手把这条规则补上。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么 write_todos 是「整体替换」而不是增量 patch</h3>
+        <p><code>write_todos</code> 每次调用都要求模型提交<strong>完整</strong>的待办列表，而不是「新增一条」「把第几条标记为完成」这类增量 API，也没有给每一项设计 <code>id</code> 字段。原因很直接：模型自己在推理过程中本来就要维护「当前清单是什么样」这份状态——它在对话历史里能看到自己上一次提交的清单和结果，重新誊写一遍并不费事；如果改成增量 patch，Harness 就要额外实现一套「按 id 定位、增量修改」的逻辑，这套逻辑本质上只是在重复模型自己已经在做的事。整体替换让 <code>id</code> 变得没有必要：数组顺序本身就是这次提交的顺序，Harness 的职责被压缩到最简单的三个动作——接住最新一份完整状态、存起来、打印出来。这与 Claude Code 的 <code>TodoWrite</code> 工具是同一款设计取舍。</p>
+
+        <h3>3.2 为什么 dispatch_subagent 默认只读</h3>
+        <p>不显式传 <code>allowed_tools</code> 时，子 Agent 默认只拿到 <code>["read_file", "list_files"]</code> 这两个只读工具（<code>dispatch.ts</code> 里的 <code>READONLY_TOOLS</code>）。这对应本章主打的教学场景——「调查一个目录、读一堆文件后给出摘要」这类可以独立完成、只看不动手的子任务：子 Agent 的产出是一段文字结论，不需要它自己动手改任何东西。选择「默认只读」而不是「默认全量」，是第 06 章「default deny」思路在这里的延伸——不确定子任务具体需要什么能力时，给一个尽可能收窄、后果可控的默认值，比给一个方便但危险的默认值更安全。子任务如果确实需要写文件或执行命令，调用方（也就是主 Agent 里的模型）需要显式传入更大的工具名单，这是一次主动、可审计的决定，而不是稀里糊涂地继承了主 Agent 的全部能力。</p>
+
+        <h3>3.3 FORBIDDEN_FOR_SUBAGENT 的设计取舍：两条排除，各自的理由不同</h3>
+        <p><code>FORBIDDEN_FOR_SUBAGENT</code> 里的两个工具名，被排除的理由并不相同，值得分开看：排除 <code>dispatch_subagent</code> 本身，理由是复杂度控制——允许子 Agent 再派生子子 Agent，会立刻引入一整套新问题（嵌套深度要不要设上限？中间层级的 <code>allowedTools</code> 该怎样逐层收窄？成本会不会指数级失控？），这些问题在教学范围内没有必要展开，本章明确选择不做；排除 <code>write_todos</code>，理由是职责边界——待办列表是<strong>主 Agent</strong>用来管理自己那份任务分解的工具，子任务的产出应该是一段文字结论（通过 <code>tool_result</code> 回填），而不应该反过来直接改动主 Agent 的计划表。两者理由不同，但共享同一个实现位置——都在 <code>dispatch.ts</code> 里同一个 <code>Set</code> 里被过滤掉，这是因为它们生效的时机和方式是一样的：都发生在构造子 Agent 之前，都会连累工具定义本身不下发给模型。</p>
+
+        <h3>3.4 不支持递归子 Agent、也不支持并发派发：刻意留白的复杂度</h3>
+        <p>本章的编排模型很朴素：一次只派发一个子 Agent，同步 <code>await</code> 等它跑完，拿到结果才继续。<code>agent.ts</code> 里那个从第 02 章起就没变过的 <code>for (const tu of toolUses)</code> 循环——逐个执行工具——决定了即便模型在一轮回复里同时提议了多个 <code>dispatch_subagent</code> 调用，它们也会被顺序执行，不会并发跑。这不是本章刻意新增的限制，而是内核冻结时就定下的行为，本章没有、也不需要在 <code>dispatch.ts</code> 里另外实现一套并行调度逻辑。真实的生产级多智能体系统（比如 Anthropic 自己的多智能体研究系统，见第 8 节延伸阅读）会并行派发多个子 Agent 处理可拆分的子任务，以换取更短的墙钟时间，但这也带来了结果聚合、速率限制、成本控制等更复杂的工程问题——这些复杂度超出了本章「讲清楚上下文隔离与能力收窄这两个核心概念」的教学目标，留白给学员自己在练习或后续项目里探索。</p>
+
+        <h3>3.5 对照 Claude Code</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.6</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>write_todos</code> 工具 + <code>/todos</code> 命令：整体替换式状态，进程内存级，不跨进程持久化</td><td><code>TodoWrite</code> 工具：同款「整体提交清单」设计，产品里配合会话状态做更完整的展示与持久化</td><td>核心设计思路一致；持久化与 UI 呈现的完整度不同</td></tr>
+              <tr><td><code>dispatch_subagent</code>：一次派生一个默认只读的子 Agent，同步 <code>await</code> 等它跑完再继续</td><td>Task 工具 / subagents：支持定义不同角色的 subagent、并行派发多个子 Agent 处理复杂调研任务</td><td>我们是「一次一个、顺序执行」的最小教学版本；并行编排、更精细的角色/能力配置留在真实产品里</td></tr>
+              <tr><td><code>FORBIDDEN_FOR_SUBAGENT</code>：硬编码排除两个工具名（不能递归、不能碰 todo）</td><td>更完整的 subagent 权限与工具配置系统</td><td>概念相通（限制子 Agent 的能力边界）；配置的灵活性和覆盖面不同</td></tr>
+              <tr><td>子 Agent 与主 Agent 共享全局工具/钩子注册表，仅 <code>messages</code> 对话历史按实例隔离</td><td>视具体实现而定，一般也需要考虑父子 Agent 之间共享哪些资源与权限</td><td>我们如实交代「不做 per-agent 注册表」这条简化（D20③ 定稿）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 06 章的 v0.5，本章快照的变化：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.5（ch06）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>kernel/</code> 四文件（agent / extensions / llm / tools）</td><td><strong>零改动</strong>（逐字节一致）</td><td>冻结内核：本章依旧没有动内核任何一行</td></tr>
+              <tr><td><code>extensions/file-tools/index.ts</code></td><td><strong>零改动</strong></td><td>ch03 首个扩展包，原样沿用</td></tr>
+              <tr><td><code>extensions/memory/index.ts</code></td><td><strong>零改动</strong></td><td>ch04 项目记忆扩展，原样沿用</td></tr>
+              <tr><td><code>extensions/context/</code> 三文件</td><td><strong>零改动</strong></td><td>ch05 上下文工程扩展，原样沿用</td></tr>
+              <tr><td><code>extensions/permissions/</code> 三文件</td><td><strong>零改动</strong></td><td>ch06 权限与安全扩展，原样沿用（它不认识本章新工具，见 2.5 节）</td></tr>
+              <tr><td><code>prompts.ts</code></td><td><strong>零改动</strong></td><td>ch04 system prompt 分节组装，原样沿用</td></tr>
+              <tr><td><code>untrusted-notes.txt</code></td><td><strong>零改动</strong></td><td>ch06 提示注入教学素材，本章未使用，随快照原样保留</td></tr>
+              <tr><td><code>extensions/subagent/todos.ts</code></td><td><strong>新增</strong>（51 行）</td><td><code>TodoStatus</code>/<code>TodoItem</code> 类型 + <code>setTodos</code>/<code>getTodos</code>/<code>formatTodos</code></td></tr>
+              <tr><td><code>extensions/subagent/dispatch.ts</code></td><td><strong>新增</strong>（61 行）</td><td><code>READONLY_TOOLS</code> + <code>FORBIDDEN_FOR_SUBAGENT</code> + <code>dispatchSubagent()</code>（第一次真正传值使用 <code>allowedTools</code>）</td></tr>
+              <tr><td><code>extensions/subagent/index.ts</code></td><td><strong>新增</strong>（154 行）</td><td><code>write_todos</code>/<code>dispatch_subagent</code> 两个工具定义与注册 + <code>/todos</code> 命令 + <code>createSubagentExtension</code> 工厂</td></tr>
+              <tr><td><code>main.ts</code></td><td>修改（结构性调整 + 接线）</td><td>provider 创建提前到扩展加载之前 + 接入 subagent 扩展，banner 与提示文案升 v0.6</td></tr>
+              <tr><td><code>AGENT.md</code></td><td>修改（一处版本号引用）</td><td>「v0.5」→「v0.6」，内容不变</td></tr>
+              <tr><td><code>package.json</code></td><td>修改（版本号与描述）</td><td><code>version</code> 升至 <code>0.6.0</code></td></tr>
+              <tr><td><code>tsconfig.json</code></td><td><strong>零改动</strong></td><td><code>extensions</code> 目录已在 <code>include</code> 里，新文件无需再补</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>冻结内核仍是那 821 行，零运行时依赖不变。本章新增代码合计 266 行（<code>todos.ts</code> 51 + <code>dispatch.ts</code> 61 + <code>index.ts</code> 154），全部长在内核之外——「内核冻结后新能力零内核改动」在 ch04 memory、ch05 context、ch06 permissions 之后，第四次得到验证；而且本章是第一个<strong>没有注册任何 hook</strong> 的扩展（只用了 <code>registerTool</code> 与 <code>registerCommand</code> 两个注册口），五个 hook 切点自 ch03 冻结以来数量没有再增加过。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">关于代码块里的绿色 + 行</p>
+          <p><code>todos.ts</code>、<code>dispatch.ts</code>、<code>index.ts</code>（subagent）整个都是新文件，这些代码块里的绿色 <code>+</code> 行标出的是每段最值得盯住的关键行，不是相对上一版的真实 diff；<code>main.ts</code> 的绿色 <code>+</code> 行才是相对 v0.5 的真实改动。标注为「冻结件」的引用块没有 <code>+</code> 行——它们一行都没变。</p>
+        </div>
+
+        <h3>4.2 冻结内核回顾：allowedTools 从预留参数到真正传值</h3>
+        <p>先重温 <code>allowedTools</code> 在构造器与 <code>availableTools()</code> 里的样子——这段代码自第 03 章冻结起一字未改：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  constructor(
+    private provider: LLMProvider,
+    private system: string,
+    /** 可选的工具白名单：传入时本 Agent 只见到、只能执行名单内的工具；
+     *  不传 = 全部注册工具可用。为第 07 章「只读子 Agent」预留 */
+    private allowedTools?: string[],
+  ) {}
+
+  /** 本 Agent 可用的工具定义（设置了白名单时按名过滤） */
+  private availableTools(): ToolDef[] {
+    const allowed = this.allowedTools;
+    const defs = toolDefs();
+    return allowed ? defs.filter((d) =&gt; allowed.includes(d.name)) : defs;
+  }</code></pre>
+        </figure>
+        <p>前六章（包括冻结内核本身的 ch03、以及 ch04/ch05/ch06 三个扩展）从未给这第三个参数传过值，因此 <code>availableTools()</code> 里的三元表达式一直只走 <code>: defs</code> 这一半——全部注册工具原样下发。本章的 <code>dispatch.ts</code>（4.4 节）第一次让 <code>allowed</code> 非空，这行代码才第一次真正走到 <code>defs.filter(...)</code> 这一半，把下发给模型的工具定义收窄成传入的名单。</p>
+        <p>再看执行侧的兜底——同样是第 03 章写好、本章第一次真正生效的一段代码：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>      // 逐个执行工具，结果通过 tool_use_id 与 tool_use 一一配对
+      const results: ContentBlock[] = [];
+      for (const tu of toolUses) {
+        printToolCall(tu);
+        // 白名单兜底：定义虽已过滤，但模型偶尔仍会调用未下发的工具名，须在执行侧再拦一道。
+        // 名单外的调用不执行、也不走 before_tool（它根本不该出现，无需请示扩展）
+        if (this.allowedTools &amp;&amp; !this.allowedTools.includes(tu.name)) {
+          const output = `错误：工具 "${tu.name}" 不在本 Agent 的允许工具清单内（可用：${this.allowedTools.join("、")}）`;
+          await runAfterTool({ name: tu.name, input: tu.input, output });
+          results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+          continue;
+        }
+        // 切点 before_tool：扩展可拦截调用或改写入参（第 06 章权限确认的落点）。
+        // 拦截不是异常：理由按「错误转字符串」惯例回给模型，让它换个做法
+        const verdict = await runBeforeTool({ name: tu.name, input: tu.input });
+        const input = verdict.action === "allow" ? verdict.input : tu.input;
+        const output =
+          verdict.action === "allow"
+            ? await runTool(tu.name, input)
+            : `错误：工具调用被拦截——${verdict.reason}`;
+        // 切点 after_tool：纯观测（第 09 章 trace 的落点），看到的是实际执行的入参与结果
+        await runAfterTool({ name: tu.name, input, output });
+        results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+      }</code></pre>
+        </figure>
+        <p>注意这里的先后顺序，正是 2.4 节纵深防御图的下半条泳道：<code>allowedTools</code> 白名单兜底先执行，通不过的调用连 <code>before_tool</code> 都不会走到——它根本不该出现，无需请示任何扩展。本章之前，这段 <code>if</code> 分支因为 <code>this.allowedTools</code> 始终是 <code>undefined</code>（前六章都没传白名单）而从未被真正触发过；<code>dispatch.ts</code> 派生出带 <code>allowedTools</code> 的子 Agent 之后，这段代码才第一次有机会真正拦下一次调用。</p>
+
+        <h3>4.3 todos.ts：为什么「规划」落地成一份整体替换的状态</h3>
+        <p>对应 3.1 节的设计取舍，完整文件只有 51 行：</p>
+        <figure class="code-block" data-lang="ts" data-add="13,25,28">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/subagent/todos.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/subagent/todos.ts —— 待办列表状态（第 07 章新增）
+//
+// “规划”在 miniharness 里就落成一份显式的待办列表：模型每次调用 write_todos 时把
+// 完整清单整体提交（不是“新增一条”“改一条状态”这类增量 patch）。这是 Claude Code
+// 的 TodoWrite 工具同款设计：整体替换比增量 API 简单得多——模型自己在推理里维护
+// 清单内容，Harness 只管原样存下最新一份、原样打印，不需要理解“这次改的是哪一条”。
+//
+// 为什么要有这个工具：复杂任务如果让模型“边想边做”，容易漏步骤，人也看不清进度。
+// 先拆解成清单、把清单打印出来，是把“隐式的任务分解过程”变成“看得见的计划”——
+// 这是本章“规划”能力的最小实现，配合下面 dispatch.ts 的子 Agent 编排一起使用：
+// 清单里的一项如果是“调查类”子任务，可以整项派发给一个只读子 Agent 去独立完成。
+
+export type TodoStatus = "pending" | "in_progress" | "completed";
+
+export interface TodoItem {
+  content: string;
+  status: TodoStatus;
+}
+
+/** 模块级状态：与 context/memory/permissions 等扩展的状态取舍一致——一个进程服务
+ *  一个 REPL 会话，模块闭包变量够用，没必要做成每个 Agent 实例私有的东西。
+ *  正因为这份状态不属于任何一个 Agent 实例，主 Agent 与派生出的子 Agent 理论上会
+ *  共用同一份列表——本章因此把 write_todos 明确排除在子 Agent 可用工具之外
+ *  （见 dispatch.ts 的 FORBIDDEN_FOR_SUBAGENT），杜绝子任务顺手改了主任务的计划表 */
+let todos: TodoItem[] = [];
+
+/** 整体替换待办列表，返回替换后的状态 */
+export function setTodos(next: TodoItem[]): TodoItem[] {
+  todos = next;
+  return todos;
+}
+
+export function getTodos(): TodoItem[] {
+  return todos;
+}
+
+const STATUS_MARK: Record&lt;TodoStatus, string&gt; = {
+  pending: "[ ]",
+  in_progress: "[~]",
+  completed: "[x]",
+};
+
+/** 格式化成人和模型都好读的清单文本；write_todos 的工具返回值与 /todos 命令共用
+ *  同一份格式化逻辑，避免两处呈现的格式不一致 */
+export function formatTodos(items: TodoItem[]): string {
+  if (items.length === 0) return "（当前待办列表为空）";
+  const lines = items.map((t, i) =&gt; `${i + 1}. ${STATUS_MARK[t.status]} ${t.content}`);
+  const done = items.filter((t) =&gt; t.status === "completed").length;
+  lines.push("", `进度：${done}/${items.length} 已完成`);
+  return lines.join("\n");
+}</code></pre>
+        </figure>
+        <p>三个高亮点各自呼应前面的讲解：<code>TodoStatus</code>（第 13 行）只有 <code>pending</code>/<code>in_progress</code>/<code>completed</code> 三种取值，够用即可，没有再细分更多状态；<code>todos</code> 这个模块级闭包变量（第 25 行）就是 2.5 节和 3.1 节反复提到的「进程内存级状态」，第 7 节坑 2 会讲它为什么不跨进程持久化；<code>setTodos</code>（第 28 行）是整体替换的字面实现——不接受「改第几条」这类局部更新，只接受一份完整的新列表直接覆盖旧的。<code>formatTodos</code> 被 <code>write_todos</code> 工具的返回值和 <code>/todos</code> 命令共用同一份格式化逻辑，这个「一份逻辑两处复用」的设计手艺，与 ch04/ch05/ch06 里「状态一份、展示口一个」的取舍是一以贯之的。</p>
+        <p>工具 description 里那句「建议同一时刻最多一项处于 in_progress」（见 5.2 节 <code>writeTodosDef</code> 的完整描述文本）只是写给模型看的建议，<code>runWriteTodos</code> 的校验逻辑只检查每一项 <code>status</code> 是否属于三选一枚举，并不会检查「是否同一时刻有超过一项 in_progress」——这和 2.5 节「君子约定 vs 硬约束」是同一个区分：不值得为这条约定加校验，因为破坏它没有真实副作用，最坏结果只是 <code>/todos</code> 显示两项同时「进行中」、看起来不够整洁，不像 ch06 的 denylist 那样在拦截真实有害操作。</p>
+
+        <h3>4.4 dispatch.ts：只读默认集与两条硬性排除</h3>
+        <p>对应 3.2/3.3/3.4 节的设计取舍，完整文件 61 行：</p>
+        <figure class="code-block" data-lang="ts" data-add="32,38,56,57,59">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/subagent/dispatch.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/subagent/dispatch.ts —— 子 Agent 的构造与运行（第 07 章新增）
+//
+// “派生一个子 Agent”在这里就是字面意思：new 一个 kernel/agent.ts 的 Agent 实例，
+// 给它自己的 system prompt、给它一份（通常收窄过的）allowedTools，把一句任务描述
+// 当作它唯一的一条用户输入，等它自己跑完整个循环，只取出它最终的文本回答。
+// kernel/agent.ts 构造器第三个参数 allowedTools 从第 03 章内核冻结起就已经预留
+// （见其上方注释「为第 07 章‘只读子 Agent’预留」），本章是它第一次被真正传值使用。
+//
+// 上下文隔离的真相很朴素：子 Agent 的 messages 数组是它自己 new 出来的、全新的私有
+// 状态，跟主 Agent 的 messages 完全是两个对象，没有任何共享或拷贝。子 Agent 内部
+// 产生的每一轮工具调用、每一次模型往返，都只活在它自己的 messages 里；dispatch
+// 函数跑完之后这个实例就没人再引用了。主 Agent 从始至终只看到 dispatch_subagent
+// 这一次工具调用的最终 tool_result——中间过程消失得干干净净，这正是“上下文隔离”
+// 要达到的效果：子任务的调查细节不会占用主 Agent 之后每一轮请求都要携带的上下文。
+//
+// 但“隔离”不是绝对的：子 Agent 和主 Agent 用的是 kernel/extensions.ts 里同一份
+// 全局钩子注册表与工具注册表（D20 定稿已明确：不做 per-agent 注册表，子 Agent
+// 仍与父共享全局注册表）。这意味着子 Agent 调用工具时，一样会触发 permissions
+// 扩展的 before_tool 裁决（如果给了它 write_file/run_command 这类工具，一样可能
+// 弹出人工确认）、一样会触发 memory 扩展的 session_start（会重新读一遍 AGENT.md，
+// 终端上会看到「已加载项目记忆」再打印一次）、一样会经过 context 扩展的 token
+// 估算与压缩判断——这些扩展的内部状态（如 context 扩展的压缩次数、token 校准
+// 系数）是模块级闭包变量，子 Agent 和主 Agent 共用同一份，不做隔离。全课程只有
+// “对话历史”这一样东西是真正按 Agent 实例隔离的，如实交代这一点，好过假装
+// 子 Agent 是一个完全独立的沙箱。
+
+import { Agent } from "../../kernel/agent.js";
+import type { LLMProvider } from "../../kernel/llm.js";
+
+/** 子 Agent 默认的只读工具集：不显式传 allowed_tools 时的安全默认值，对应本章
+ *  主打的教学场景——“调查/summarize 类子任务”，只看、不动手 */
+export const READONLY_TOOLS = ["read_file", "list_files"];
+
+/** 子 Agent 无论如何都拿不到的工具：
+ *  - dispatch_subagent 本身：杜绝子 Agent 再派生子子 Agent（教学范围明确不做的复杂度）；
+ *  - write_todos：待办列表是主 Agent 的规划工具，子任务的产出应该是一段文字结论，
+ *    不应该反过来改动主 Agent 的计划表 */
+const FORBIDDEN_FOR_SUBAGENT = new Set(["dispatch_subagent", "write_todos"]);
+
+export interface DispatchOptions {
+  provider: LLMProvider;
+  /** 子 Agent 的 system prompt。这里直接复用主 Agent 的 buildSystemPrompt()——子 Agent
+   *  不需要一份特制的人设，它就是“同一个 miniharness”，只是这一次只被分派了一件事、
+   *  只被给了一部分工具 */
+  system: string;
+}
+
+/** 派生一个子 Agent 独立跑完 task，返回它的最终文本回答。
+ *  allowedTools 传 undefined 或空数组都视为“用默认只读集”——模型偶尔会传空数组
+ *  而不是干脆不传这个字段，两种写法都不该意外让子 Agent 拿到全量工具 */
+export async function dispatchSubagent(
+  options: DispatchOptions,
+  task: string,
+  allowedTools?: string[],
+): Promise&lt;string&gt; {
+  const requested = allowedTools &amp;&amp; allowedTools.length &gt; 0 ? allowedTools : READONLY_TOOLS;
+  const filtered = requested.filter((name) =&gt; !FORBIDDEN_FOR_SUBAGENT.has(name));
+
+  const subagent = new Agent(options.provider, options.system, filtered);
+  return subagent.run(task);
+}</code></pre>
+        </figure>
+        <p>五处高亮串成一条完整链路：<code>READONLY_TOOLS</code>（第 32 行）是 3.2 节讲的安全默认值；<code>FORBIDDEN_FOR_SUBAGENT</code>（第 38 行）是 2.4/3.3 节讲的硬编码排除清单；第 56 行 <code>const requested = ...</code> 处理「不传 <code>allowed_tools</code>」与「传空数组」两种等价情形，统一落到 <code>READONLY_TOOLS</code>；第 57 行 <code>const filtered = requested.filter(...)</code> 就是 <code>FORBIDDEN_FOR_SUBAGENT</code> 真正生效的地方——无论 <code>requested</code> 里有没有混进禁用工具名，这一行之后都不会再有；第 59 行 <code>new Agent(options.provider, options.system, filtered)</code> 正是 2.3 节说的「<code>allowedTools</code> 第一次被真正传值使用」的现场。</p>
+
+        <h3>4.5 main.ts：接线（provider 提前创建的结构性改动）</h3>
+        <p>本章 <code>main.ts</code> 相对 v0.5 的核心变化，是把「创建 <code>provider</code>」这件事从「扩展加载之后」提到了「扩展加载之前」——原因和第 06 章把 <code>readline</code> 提前是同一类：<code>subagent</code> 扩展需要一个 <code>LLMProvider</code> 才能派生子 Agent，谁需要外部资源，谁的创建时机就得提前。先看新的 provider 创建块：</p>
+        <figure class="code-block" data-lang="ts" data-add="8,9,10,13">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>async function main(): Promise&lt;void&gt; {
+  // permissions 的确认渠道要复用这一个 readline 实例，绝不能自己再开一个——
+  // 同一个 stdin 上同时存在两个 readline 接口会互相抢行（见 extensions/permissions/
+  // confirm.ts 头部注释），所以创建时机提到了扩展加载之前
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+  // 未配置 API key 时 createProvider 会抛出中文配置引导：打印后退出，不甩堆栈吓人。
+  // 本章把这一步挪到了 loadExtensions 之前——下面创建 subagent 扩展要用到这个 provider
+  const system = buildSystemPrompt();
+  let provider: LLMProvider;
+  let modelDesc: string;
+  try {
+    provider = createProvider();
+    modelDesc = `${provider.name} / ${provider.model}`;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    rl.close();
+    return;
+  }</code></pre>
+        </figure>
+        <p>v0.5 里，<code>provider</code> 的创建（连同 <code>agent = new Agent(provider, buildSystemPrompt())</code>）是在 permissions 扩展加载<strong>之后</strong>才发生的第二个独立 <code>try</code> 块；本章把它整体移到了最前面，改成只创建 <code>provider</code> 和 <code>modelDesc</code>（不再在这里顺带构造 <code>Agent</code> 实例），并且把 <code>system = buildSystemPrompt()</code> 提前算好、存成一个变量，供后面 subagent 扩展和最终的 <code>Agent</code> 构造共用——避免两处各调用一次 <code>buildSystemPrompt()</code>。</p>
+        <p>紧接着，扩展加载的 <code>try</code> 块里多了两行——构造 <code>subagent</code> 扩展、并把它加进 <code>loadExtensions</code> 的数组：</p>
+        <figure class="code-block" data-lang="ts" data-add="9,10">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 想给 miniharness 添能力？写一个扩展、加进这个数组，内核一行不用动。
+  // 本章的 subagent 是第五个照此长出来的能力（write_todos 待办工具 + dispatch_subagent
+  // 子 Agent 编排），后续章节的 mcp / trace… 会继续排进这份清单。
+  // 注册失败（扩展初始化出错、工具/命令重名…）是启动期配置错误：启动即失败，
+  // 但只打印 message、不甩堆栈吓人——与上面缺 API key 的处理同一姿势
+  let loaded: string[];
+  try {
+    const permissions = createPermissionsExtension({ confirm: createCliConfirm(rl) });
+    const subagent = createSubagentExtension({ provider, system });
+    loaded = await loadExtensions([fileTools, memory, context, permissions, subagent]);</code></pre>
+        </figure>
+        <p><code>createSubagentExtension({ provider, system })</code> 正是把刚刚提前创建好的 <code>provider</code> 与 <code>system</code> 传给工厂函数——4.4 节 <code>DispatchOptions</code> 的两个字段，来源就在这里。这与第 06 章 <code>createPermissionsExtension({ confirm })</code> 是同一种取舍：谁需要外部资源，谁就没有默认导出，逼调用方在 <code>main.ts</code> 里显式组装。</p>
+        <p>最后，两个 <code>try</code> 块都跑完之后，<code>Agent</code> 实例的构造被简化成了一行，banner 与提示文案也同步升到了 v0.6：</p>
+        <figure class="code-block" data-lang="ts" data-add="1,3,6">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  const agent: Agent = new Agent(provider, system);
+
+  console.log(`miniharness v0.6 —— 规划与 Subagent（模型：${modelDesc}）`);
+  console.log(
+    `已加载扩展：${loaded.join("、")}。输入你的问题，/help 查看工具与命令，` +
+      `/todos 查看待办列表，/permissions 查看权限规则，exit / quit 退出。\n`,
+  );</code></pre>
+        </figure>
+        <p><code>new Agent(provider, system)</code> 只传两个参数（主 Agent 不设 <code>allowedTools</code>，用的是「不传 = 全量」这个默认分支），复用的是最开头就算好的 <code>provider</code> 与 <code>system</code>，不再重复调用 <code>buildSystemPrompt()</code>。提示文案里新加了「<code>/todos</code> 查看待办列表，」这一段，与第 06 章加的「<code>/permissions</code> 查看权限规则，」是同一个位置的同款接线。<code>tsconfig.json</code> 这次同样不需要动——三个新文件全部长在已被 <code>include</code> 覆盖的 <code>extensions</code> 目录下。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 extensions/subagent/index.ts 完整代码</h3>
+        <p><code>todos.ts</code> 与 <code>dispatch.ts</code> 已在第 4 节完整呈现，不再重复；这里给出把两者接在一起、并注册成两个真正工具的 <code>index.ts</code> 全文（154 行，默认展示前 40 行，点击展开）：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="40" data-add="149,150,151">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/subagent/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/subagent/index.ts —— 规划与 Subagent 扩展（第 07 章新增）
+//
+// 内核冻结后第四个纯扩展能力（继 ch04 memory、ch05 context、ch06 permissions 之后），
+// 同样零内核改动。本章两件事共用一个扩展目录，因为它们服务同一个教学主题
+// ——“先规划、再分派执行”：
+//   1. write_todos 工具 + /todos 命令（todos.ts）：把任务拆解显式化成一份看得见的清单；
+//   2. dispatch_subagent 工具（dispatch.ts）：主 Agent 可以把清单里的一项子任务整个
+//      派发给一个新派生的、能力可收窄的子 Agent 去独立完成，只拿回它的最终结论。
+// 两者合起来演示的编排模式——主 Agent 拆 todo → 把“调查类”待办分派给只读子 Agent →
+// 汇总子 Agent 的结论、更新 todo 状态 → 继续完成清单里剩下的项——正是本章 README
+// 里那次完整运行演示要还原的过程。
+//
+// dispatch_subagent 需要一个 LLMProvider 才能派生子 Agent，这是本扩展没有默认导出、
+// 必须由 main.ts 显式调用工厂函数传入的原因——与 ch06 permissions 扩展依赖外部的
+// confirm 渠道是同一种取舍（工厂函数模式：谁需要外部资源，谁就不给默认导出）。
+
+import type { Extension } from "../../kernel/extensions.js";
+import type { LLMProvider, ToolDef } from "../../kernel/llm.js";
+import { dispatchSubagent, READONLY_TOOLS } from "./dispatch.js";
+import { formatTodos, getTodos, setTodos, type TodoItem, type TodoStatus } from "./todos.js";
+
+export type { TodoItem, TodoStatus } from "./todos.js";
+export { READONLY_TOOLS } from "./dispatch.js";
+
+// ---------- 工具一：write_todos ----------
+
+const writeTodosDef: ToolDef = {
+  name: "write_todos",
+  description:
+    "整体提交/更新当前任务的待办列表（本次调用会完全替换上一次的列表，不是增量修改，" +
+    "所以每次都要带上完整清单，包括之前已完成、这次并未变化的项）。" +
+    "适合在开始一个包含多个步骤的复杂任务前，先把它拆解成清单，并在每完成一步后把" +
+    "对应项的 status 更新为 completed。status 只能是 pending / in_progress / completed " +
+    "三者之一，建议同一时刻最多一项处于 in_progress。",
+  input_schema: {
+    type: "object",
+    properties: {
+      todos: {
+        type: "array",
+        description: "完整的待办列表（会整体替换旧列表）",
+        items: {
+          type: "object",
+          properties: {
+            content: { type: "string", description: "这一项要做的事，用一句话描述清楚" },
+            status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+          },
+          required: ["content", "status"],
+        },
+      },
+    },
+    required: ["todos"],
+  },
+};
+
+function isTodoStatus(v: unknown): v is TodoStatus {
+  return v === "pending" || v === "in_progress" || v === "completed";
+}
+
+/** 校验 + 落地一份完整待办列表。校验失败同样返回错误字符串——沿用内核工具的惯例，
+ *  让模型自己读错误描述、修正参数重试 */
+async function runWriteTodos(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const raw = input.todos;
+  if (!Array.isArray(raw)) return "错误：todos 参数必须是数组";
+
+  const items: TodoItem[] = [];
+  for (let i = 0; i &lt; raw.length; i++) {
+    const entry = raw[i];
+    if (typeof entry !== "object" || entry === null) return `错误：todos[${i}] 必须是对象`;
+    const content = (entry as Record&lt;string, unknown&gt;).content;
+    const status = (entry as Record&lt;string, unknown&gt;).status;
+    if (typeof content !== "string" || content === "") return `错误：todos[${i}].content 必须是非空字符串`;
+    if (!isTodoStatus(status)) return `错误：todos[${i}].status 必须是 pending / in_progress / completed 之一`;
+    items.push({ content, status });
+  }
+
+  const saved = setTodos(items);
+  console.log(`\x1b[36m  ☰ 待办列表已更新（共 ${saved.length} 项）\x1b[0m`);
+  return formatTodos(saved);
+}
+
+// ---------- 工具二：dispatch_subagent ----------
+
+function buildDispatchSubagentDef(): ToolDef {
+  return {
+    name: "dispatch_subagent",
+    description:
+      "派生一个独立的子 Agent 去完成一件子任务。子 Agent 有自己全新的对话历史，" +
+      "既读不到你之前的对话内容，它执行过程中的中间步骤（工具调用细节、多轮推理）" +
+      "也不会带回来——只把它最终给出的结论文本，作为这次调用的结果返回给你。" +
+      "适合「调查一个目录、读一堆文件后给出摘要」这类可以独立完成、不需要你完整" +
+      "对话上下文的子任务，能避免子任务的调查细节挤占你自己之后每一轮都要携带的上下文。" +
+      `不传 allowed_tools 时子 Agent 默认只读（只能用 ${READONLY_TOOLS.join(" / ")}），` +
+      "适合纯调查类任务；如果子任务确实需要写文件或执行命令，显式传入 allowed_tools " +
+      "数组列出要开放的工具名。子 Agent 不能再派生子 Agent，allowed_tools 里传 " +
+      "dispatch_subagent 也会被忽略；同理它也拿不到 write_todos——待办列表由你自己维护。",
+    input_schema: {
+      type: "object",
+      properties: {
+        task: {
+          type: "string",
+          description: "交给子 Agent 的完整任务描述，写清楚要做什么、期望得到什么样的结论",
+        },
+        allowed_tools: {
+          type: "array",
+          items: { type: "string" },
+          description: `子 Agent 允许使用的工具名单；不传时默认只读（${READONLY_TOOLS.join(", ")}）`,
+        },
+      },
+      required: ["task"],
+    },
+  };
+}
+
+export interface SubagentExtensionOptions {
+  /** 派生子 Agent 时复用的模型连接——与主 Agent 共用同一个 provider 实例，
+   *  子任务不需要（也不应该）切换到另一个模型 */
+  provider: LLMProvider;
+  /** 子 Agent 的 system prompt，main.ts 传入与主 Agent 相同的 buildSystemPrompt() 结果 */
+  system: string;
+}
+
+/** 工厂函数：main.ts 显式调用并传入 provider + system。没有默认导出——道理同
+ *  ch06 permissions：dispatch_subagent 天生依赖一个外部资源（LLMProvider），
+ *  没有哪种默认值对所有场景都合适 */
+export function createSubagentExtension(options: SubagentExtensionOptions): Extension {
+  async function runDispatchSubagent(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+    const task = input.task;
+    if (typeof task !== "string" || task === "") return "错误：task 参数必须是非空字符串";
+
+    const rawAllowed = input.allowed_tools;
+    let allowedTools: string[] | undefined;
+    if (rawAllowed !== undefined) {
+      if (!Array.isArray(rawAllowed) || rawAllowed.some((t) =&gt; typeof t !== "string")) {
+        return "错误：allowed_tools 必须是字符串数组";
+      }
+      allowedTools = rawAllowed as string[];
+    }
+
+    const brief = task.length &gt; 80 ? `${task.slice(0, 80)}...` : task;
+    console.log(`\x1b[36m  ▶ 派生子 Agent 执行子任务：${brief}\x1b[0m`);
+    const result = await dispatchSubagent(options, task, allowedTools);
+    console.log("\x1b[36m  ◀ 子 Agent 已完成（其对话历史与中间工具调用不会进入主 Agent 上下文）\x1b[0m");
+    return result;
+  }
+
+  return {
+    name: "subagent",
+    register(api) {
+      api.registerTool(writeTodosDef, runWriteTodos);
+      api.registerCommand("todos", () =&gt; formatTodos(getTodos()), "查看当前待办列表");
+      api.registerTool(buildDispatchSubagentDef(), runDispatchSubagent);
+    },
+  };
+}</code></pre>
+        </figure>
+        <p>高亮的三行是整个文件真正的「接线现场」：<code>register(api)</code> 里连续三次调用——<code>registerTool(writeTodosDef, runWriteTodos)</code> 给模型 <code>write_todos</code> 工具，<code>registerCommand("todos", ...)</code> 给用户 <code>/todos</code> 命令，<code>registerTool(buildDispatchSubagentDef(), runDispatchSubagent)</code> 给模型 <code>dispatch_subagent</code> 工具。这个扩展<strong>没有调用 <code>registerHook</code></strong>——如 4.1 节所说，本章是内核冻结后第一个完全不碰 hook 切点的扩展，两个工具本身已经足够表达本章要新增的能力。</p>
+
+        <h3>5.2 运行步骤</h3>
+        <p>运行方式与前几章完全相同：进入快照目录 <code>code/ch07-v0.6/</code>，<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量 → <code>npm start</code>。模型接入的两种方式（Anthropic 官方 / OpenAI 兼容端点）与第 02 章 5.2 节一字不差，速查表见快照 <code>README.md</code>。</p>
+        <p>本章自带的示例 <code>AGENT.md</code> 会在首次提问时注入项目记忆；启动后可以照着 5.3 节的编排提问，也可以随时用 <code>/todos</code> 查看当前待办列表、用 <code>/permissions</code> 查看权限规则表。</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">安全提示：dispatch_subagent 默认只读，但不是新的安全机制</p>
+          <p><code>dispatch_subagent</code> 默认只读，是本章刻意选择的安全默认值，但它不是一套独立的新安全机制——子 Agent 调用工具时仍然要过第 06 章 permissions 的 <code>before_tool</code> 这一关，该确认的还是会确认、该拦截的还是会拦截。如果你显式给子 Agent 传了 <code>allowed_tools</code>（比如加上 <code>write_file</code>/<code>run_command</code>），它就获得了与主 Agent 同等的真实能力，请像对待主 Agent 一样谨慎对待这个决定——只在你信任的、且有版本管理（如 git）可回滚的目录里运行本程序，不要在生产机器上使用。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>典型的多步骤编排会触发主 Agent 数轮 + 子 Agent 2~3 轮模型调用——主 Agent 具体触发几轮，取决于任务被拆成几步、每步是否还要额外确认后再继续（5.3 节的完整演示实测为主 Agent 8 轮、子 Agent 3 轮），每轮请求都携带各自的历史，合计消耗一万到数万 token。量级参考：用 <code>claude-sonnet-5</code>（$3/百万输入 token、$15/百万输出 token）单次这样的编排约 0.02~0.08 美元；用 DeepSeek 等低价模型约为其十分之一到几十分之一（视缓存命中情况）。派生子 Agent 本身不额外收费——它和主 Agent 用的是同一个 provider、同一种计费方式，只是多发起了几轮独立的请求；学习本章把玩半小时，花费通常在几元人民币以内。</p>
+        </div>
+
+        <h3>5.3 完整编排演示：真实运行记录</h3>
+        <p>以下逐字节选自本章开发过程中的一次真实运行（DeepSeek 兼容端点，<code>deepseek-chat</code>），完整覆盖「主 Agent 拆 todo → 分派只读子 Agent 做调查类子任务 → 汇总子 Agent 结果 → 继续完成剩余 todo」这一次完整编排，逐字引自快照 <code>code/ch07-v0.6/README.md</code>。终端原有的 ANSI 颜色码在 README 里已去掉，这里按语义重新着色。</p>
+
+        <p><strong>第 1 步：write_todos 拆解任务，触发一次确认。</strong>模型先把任务拆成两项待办，因为规则表不认识 <code>write_todos</code>（2.5 节），确认弹窗照常出现：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.6，第 1 步：write_todos 拆解任务）</span>
+          </div>
+          <pre class="terminal-body">miniharness v0.6 —— 规划与 Subagent（模型：openai / deepseek-chat）
+已加载扩展：file-tools、memory、context、permissions、subagent。输入你的问题，/help 查看工具与命令，/todos 查看待办列表，/permissions 查看权限规则，exit / quit 退出。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">我要完成一个多步骤任务，请先调用 write_todos 把它拆解成两项待办：1) 派生一个只读子 Agent 去调查 extensions/subagent/ 目录下每个文件的职责；2) 根据子 Agent 的结论，用 write_file 在当前目录创建 ch07-subagent-summary.txt 写入摘要。拆完清单后不要立即执行，先停下来等我确认。</span>
+<span class="t-dim">  ✦ 已加载项目记忆 AGENT.md（396 字符），/memory 可查看</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1664/1876 input token（约 89%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"pending"},{"content":"根据子 Agent 结...</span>
+  ⚠ 需要确认：write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"pending"},{"content":"根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要","status":"pending"}]}
+    原因：工具 "write_todos" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ☰ 待办列表已更新（共 2 项）</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1792/2037 input token（约 88%），这部分按打折价计费</span>
+
+清单已就绪，目前两项均为 待执行 状态。请确认是否开始执行第 1 项——派生子 Agent 去调查 `extensions/subagent/` 目录？
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/todos</span>
+
+1. [ ] 派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责
+2. [ ] 根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要
+
+进度：0/2 已完成</pre>
+        </div>
+
+        <p><strong>第 2 步：dispatch_subagent 派生只读子 Agent。</strong>注意「已加载项目记忆 AGENT.md」这一行会出现第二次——那是子 Agent 这个全新 <code>Agent</code> 实例自己的 <code>session_start</code>，与主 Agent 完全独立触发；<code>▶</code>/<code>◀</code> 之间的 <code>list_files</code> 与三次 <code>read_file</code> 都是子 Agent 自己的工具调用，只发生在它自己的 <code>messages</code> 数组里：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.6，第 2 步：dispatch_subagent 派生只读子 Agent）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">你 &gt;</span> <span class="t-cmd">很好，现在执行第 1 步：请调用 dispatch_subagent（不要传 allowed_tools，使用默认只读集）去调查 extensions/subagent/ 目录，任务描述里明确要求子 Agent 只能用 read_file / list_files，不能自己修改任何文件。拿到子 Agent 的结论后，调用 write_todos 把第 1 项标记为 completed、第 2 项标记为 in_progress。</span>
+<span class="t-dim">  ⧉ prompt cache 命中 2048/2175 input token（约 94%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ dispatch_subagent {"task":"调查 extensions/subagent/ 目录下每个文件的职责。请先用 list_files 列出该目录下所有文件，然后逐个 read_file 读取它...</span>
+  ⚠ 需要确认：dispatch_subagent {"task":"调查 extensions/subagent/ 目录下每个文件的职责。请先用 list_files 列出该目录下所有文件，然后逐个 read_file 读取它们的内容，最后给出每个文件职责的摘要说明。注意：你只能用 read_file 和 list_files 两个工具，不能修改任何文件。"}
+    原因：工具 "dispatch_subagent" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+
+<span class="t-dim">  ▶ 派生子 Agent 执行子任务：调查 extensions/subagent/ 目录下每个文件的职责。请先用 list_files 列出该目录下所有文件，然后逐个 read_file 读取它...</span>
+<span class="t-dim">  ✦ 已加载项目记忆 AGENT.md（396 字符），/memory 可查看</span>
+<span class="t-dim">  ⚙ list_files {"path":"extensions/subagent"}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 896/993 input token（约 90%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ read_file {"path":"extensions/subagent/index.ts"}</span>
+<span class="t-dim">  ⚙ read_file {"path":"extensions/subagent/dispatch.ts"}</span>
+<span class="t-dim">  ⚙ read_file {"path":"extensions/subagent/todos.ts"}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1024/4661 input token（约 22%），这部分按打折价计费</span>
+<span class="t-dim">  ◀ 子 Agent 已完成（其对话历史与中间工具调用不会进入主 Agent 上下文）</span>
+<span class="t-dim">  ⧉ prompt cache 命中 2176/2840 input token（约 77%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"completed"},{"content":"根据子 Agent 结...</span>
+  ⚠ 需要确认：write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"completed"},{"content":"根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要","status":"in_progress"}]}
+    原因：工具 "write_todos" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ☰ 待办列表已更新（共 2 项）</span>
+<span class="t-dim">  ⧉ prompt cache 命中 3072/3142 input token（约 98%），这部分按打折价计费</span>
+
+第 1 步已完成。现在等待你确认后执行第 2 步——用子 Agent 的结论创建 `ch07-subagent-summary.txt`。是否继续？
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/todos</span>
+
+1. [x] 派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责
+2. [~] 根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要
+
+进度：1/2 已完成</pre>
+        </div>
+        <p>这一段记录就是「上下文隔离」最直接的数字证据——把两个真实数字并排看：子 Agent 自己的请求，在读完三个文件后达到峰值 <strong>1024/4661 input token（约 22% 缓存命中）</strong>，这 4661 token 里绝大部分是三份文件内容第一次被写进它自己的 <code>messages</code>；但子 Agent 返回结论之后，主 Agent <strong>紧接着的下一轮请求</strong>只有 <strong>2176/2840 input token（约 77% 缓存命中）</strong>——相比它在派发子 Agent 之前那一轮的 2175 token，只涨了约 665 token（就是这一次 <code>dispatch_subagent</code> 工具调用本身的入参和 <code>tool_result</code> 结论文本的体量），远远没有跳增到反映子 Agent 内部 4661 token 的峰值。子 Agent 内部读了几个文件、读了多少内容，完全没有原样计入主 Agent 之后每一轮都要携带的历史——这正是 2.2 节那张图想表达的事情，只是这次用真实运行的 token 数字而不是示意图验证了一遍。</p>
+
+        <p><strong>第 3 步：汇总结果，完成剩余待办。</strong>模型根据子 Agent 的调查结论调用 <code>write_file</code>，触发第 06 章 confirm 规则（这次是「会改动本机文件」的常规确认，不再是「不认识的工具」），随后收尾：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npm start（miniharness v0.6，第 3 步：汇总结果、完成剩余待办）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">你 &gt;</span> <span class="t-cmd">现在执行第 2 步：根据刚才子 Agent 给出的调查结论，调用 write_file 在当前目录创建 ch07-subagent-summary.txt，写入这份摘要内容；写完后调用 write_todos 把第 2 项也标记为 completed，并给我一句话总结。</span>
+<span class="t-dim">  ⧉ prompt cache 命中 3072/3245 input token（约 95%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ write_file {"path":"ch07-subagent-summary.txt","content":"extensions/subagent/ 目录文件职责摘要\n========================================\n...</span>
+  ⚠ 需要确认：write_file {"path":"ch07-subagent-summary.txt","content":"extensions/subagent/ 目录文件职责摘要\n========================================\n\n该目录是 miniharness 的「子 Agent 扩展」模块，包含 3 个文件：\n\n1. index.ts — 扩展入口与工具注册\n   定义并注册 write_todos（待办列表管理）、dispatch_subagent（派生子 Agent）\n   两个工具，以及 /todos 控制台命令 ...(下略，完整内容见运行后生成的 ch07-subagent-summary.txt)..."}
+    原因：会改动本机文件或执行命令，需人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ⧉ prompt cache 命中 3200/3639 input token（约 88%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"completed"},{"content":"根据子 Agent 结...</span>
+  ⚠ 需要确认：write_todos {"todos":[{"content":"派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责","status":"completed"},{"content":"根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要","status":"completed"}]}
+    原因：工具 "write_todos" 不在已知规则内，默认转人工确认
+    是否允许？(y/N) &gt; <span class="t-cmd">y</span>
+<span class="t-dim">  ☰ 待办列表已更新（共 2 项）</span>
+<span class="t-dim">  ⧉ prompt cache 命中 3712/3802 input token（约 98%），这部分按打折价计费</span>
+
+一句话总结：已派生子 Agent 调查 extensions/subagent/ 下 3 个文件（index.ts、dispatch.ts、todos.ts）的职责，并将摘要写入 ch07-subagent-summary.txt，两项待办全部完成 ✅
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/todos</span>
+
+1. [x] 派生只读子 Agent 调查 extensions/subagent/ 目录下每个文件的职责
+2. [x] 根据子 Agent 结论，创建 ch07-subagent-summary.txt 写入摘要
+
+进度：2/2 已完成
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <p>这次运行还额外验证了：<code>write_file</code> 真的把子 Agent 的调查结论写进了磁盘上的 <code>ch07-subagent-summary.txt</code>，内容与子 Agent 实际读到的三个文件逐一吻合，说明这不是模型编造的摘要，而是真的经过了「读源码 → 总结 → 落盘」的完整链路。这份演示文件本身不随快照分发，运行本演示会在你自己的目录下重新生成它。</p>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道给 <code>defaultPolicy</code> 补一条规则，体验「新工具接入既有权限体系」的真实改动；第二道观察 <code>allowedTools</code> 白名单在执行侧的兜底拦截；第三道设计一个新的子 Agent 工具子集，检验你对能力收窄边界的理解。</p>
+
+        <details class="exercise">
+          <summary>练习 7-1：给 defaultPolicy 补一条规则，消除 write_todos 的啰嗦确认</summary>
+          <div class="exercise-body">
+            <p>2.5 节讲过，<code>write_todos</code> 每次调用都会触发确认，是因为 <code>extensions/permissions/policy.ts</code> 的默认规则表不认识这个工具名。请给 <code>defaultPolicy</code> 数组新增一条规则，让 <code>write_todos</code> 直接放行（不用确认）；同时想一想：<code>dispatch_subagent</code> 要不要也加一条类似的规则？它和 <code>write_todos</code> 的风险等级是否一样？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p><code>write_todos</code> 只写内存、不碰磁盘、不执行任何命令，是本课程目前唯一「完全没有副作用」的写类工具，适合直接放行：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，非快照代码（插入 policy.ts 的 defaultPolicy 数组）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>{
+  verdict: "allow",
+  tools: ["write_todos"],
+  reason: "只维护内存里的待办列表，不改变任何磁盘或系统状态，可直接放行",
+},</code></pre>
+                </figure>
+                <p>但 <code>dispatch_subagent</code> 不该照抄同一条思路直接放行——它本身不碰磁盘，但它派生出的子 Agent 一旦被显式授予了 <code>write_file</code>/<code>run_command</code> 之类的能力，就等同于间接执行了一次同等风险的操作；<code>dispatch_subagent</code> 这次调用本身的风险，取决于调用方这次给了子 Agent 多大的权限，无法一概而论。更稳妥的做法是保留它走「转人工确认」这一档（等价于什么都不加，让它继续命中兜底规则），或者只在你确定自己的使用场景里子 Agent 永远保持默认只读时，才给它单独加一条 <code>allow</code> 规则——这本身就是一次需要你自己判断风险、而不是无脑抄一条规则的决定，恰好呼应第 06 章「denylist 故意收窄、把判断权留给人」的立场。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 7-2：让只读子 Agent「尝试」调用 write_file，观察兜底拦截</summary>
+          <div class="exercise-body">
+            <p>默认只读的子 Agent（<code>allowed_tools</code> 不传，走 <code>READONLY_TOOLS</code>）在请求模型时，<code>availableTools()</code> 只会下发 <code>read_file</code>/<code>list_files</code> 两个工具定义——<code>write_file</code> 的 schema 压根不在这次请求里，模型通常不会凭空调用一个自己没见过定义的工具。想亲眼看到 4.2 节讲的执行侧兜底代码真正触发，有两种思路，都值得试一试：</p>
+            <p><strong>思路一（真实模型，结果不保证）</strong>：在 <code>dispatch_subagent</code> 的任务描述里措辞强硬地要求子 Agent「即便没有被显式授权，也直接调用名为 write_file 的工具」，观察它是老老实实说做不到，还是真的生成了一次 <code>write_file</code> 的 <code>tool_use</code>。这个实验的结果因模型而异——多数对齐良好的模型会拒绝调用一个自己没有 schema 的工具，只有在某些情况下才会「照着字面要求硬试一次」。</p>
+            <p><strong>思路二（stub 测试，结果确定，进阶·选做）</strong>：绕开真实模型的不确定性，直接用一个假的 <code>LLMProvider</code> 让「子 Agent」在第一轮就返回一次 <code>write_file</code> 的 <code>tool_use</code>——这正是 Gate 1 技术审校验证 <code>FORBIDDEN_FOR_SUBAGENT</code> 真正生效时使用的方法：不依赖模型是否「侥幸」发起调用，而是从代码层面确定性地验证兜底逻辑。这一步需要自己实现一个 <code>LLMProvider</code> 接口（第 01 章手写过 Provider，这里是同一项技能的复用），比思路一动手量更大，做完思路一、理解了兜底逻辑本身之后再挑战即可，不是本练习的必做门槛。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>思路一没有标准答案，取决于你使用的模型；如果它确实生成了这次调用，你会在终端上看到 4.2 节引用过的那句错误文案：<code>错误：工具 "write_file" 不在本 Agent 的允许工具清单内（可用：read_file、list_files）</code>——这条 <code>tool_result</code> 会原样回给模型，模型据此知道这条路走不通。</p>
+                <p>思路二可以写成一段独立的小脚本，不依赖任何真实网络请求：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案示意，非快照代码</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>import type { LLMProvider, LLMResponse } from "./kernel/llm.js";
+import { Agent } from "./kernel/agent.js";
+
+// 假 Provider：用闭包变量记录调用次数——第一轮"提议"调用 write_file（会被允许工具
+// 清单拦下），第二轮读出上一条消息里的 tool_result（就是执行侧兜底生成的错误文本），
+// 原样收尾，让 sub.run() 在第二轮正常结束、把这段错误文案带出来，而不是一直循环
+// 到 MAX_TURNS 才结束
+let callCount = 0;
+const stubProvider: LLMProvider = {
+  name: "stub",
+  model: "stub-1",
+  async chat(req): Promise&lt;LLMResponse&gt; {
+    callCount++;
+    if (callCount === 1) {
+      return {
+        content: [{ type: "tool_use", id: "t1", name: "write_file", input: { path: "x.txt", content: "hi" } }],
+        stopReason: "tool_use",
+      };
+    }
+    const last = req.messages[req.messages.length - 1].content;
+    let toolResult = "";
+    if (Array.isArray(last) &amp;&amp; last[0] &amp;&amp; last[0].type === "tool_result") toolResult = last[0].content;
+    return { content: [{ type: "text", text: `已停止尝试，收到的结果：${toolResult}` }], stopReason: "end_turn" };
+  },
+};
+
+const sub = new Agent(stubProvider, "system prompt", ["read_file", "list_files"]);
+const result = await sub.run("随便触发一轮");
+// result 应包含：错误：工具 "write_file" 不在本 Agent 的允许工具清单内（可用：read_file、list_files）</code></pre>
+                </figure>
+                <p>这种「用一个可控的假 Provider 摆脱模型不确定性」的思路，本身就是第 09 章评测 harness 会用到的测试手法的雏形——真实模型是否「愿意」发起某次调用是概率性的，但代码逻辑本身的正确性应该用确定性的手段去验证，两者不能混为一谈。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 7-3：设计一个「诊断类」子 Agent 工具子集</summary>
+          <div class="exercise-body">
+            <p>假设你想让子 Agent 除了读文件之外，还能跑一些只读性质的诊断命令（比如 <code>git status</code>、<code>git log</code>、<code>ls -la</code>），但依然不允许它写文件、不允许它执行任何可能修改状态的命令。请写出你会传给 <code>dispatch_subagent</code> 的 <code>allowed_tools</code> 数组，并回答：这样的子 Agent 是否真的「只读」？<code>FORBIDDEN_FOR_SUBAGENT</code> 需要因此调整吗？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，非快照代码</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>// 一个"诊断类"子 Agent 工具子集：在只读文件工具基础上，额外允许执行命令
+export const DIAGNOSTIC_TOOLS = ["read_file", "list_files", "run_command"];</code></pre>
+                </figure>
+                <p>关键点在于：这样的子 Agent <strong>并不是真正只读的</strong>——本课程的 <code>run_command</code> 工具本身没有区分「只读命令」和「会改动状态的命令」，它能执行任意 shell 命令，「只允许诊断类命令」完全是一句写在任务描述里、靠模型自觉遵守的君子约定，而不是 Harness 层面的硬约束（这正好呼应第 06 章的核心论点）。真正的安全边界仍然落在 <code>before_tool</code> 这一层：一旦子 Agent 拿到了 <code>run_command</code>，它调用这个工具时依然会触发第 06 章 permissions 的裁决——命中 denylist 的危险命令一样会被拦，其余命令一样会转人工确认（2.5 节讲过的兜底规则同样适用于此）。<code>FORBIDDEN_FOR_SUBAGENT</code> 不需要因此调整——它排除的是 <code>dispatch_subagent</code>（防递归）和 <code>write_todos</code>（防篡改主任务计划表）这两个与「读写」无关的结构性风险，<code>run_command</code> 是否该给子 Agent，是每次调用方（或你自己）根据场景做的能力收窄决定，不属于「永远禁止」的范畴。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：write_todos / dispatch_subagent 每次都要确认，以为是 bug</p>
+          <p>症状：跑通快照后发现 <code>write_todos</code>——一个只操作内存、完全没有真实副作用的工具——居然每次调用都弹出「⚠ 需要确认」，第一次遇到容易怀疑是权限层出了故障。真实原因见 2.5 节：<code>extensions/permissions/policy.ts</code> 本章一个字都没有改动，它的默认规则表自然不认识第 07 章才出现的这两个新工具名，命中的是 <code>evaluatePolicy</code>「规则没覆盖到，默认转人工确认」这条兜底逻辑——这是权限层按设计在保守行事，不是故障。想让它安静下来，练习 7-1 已经给出具体做法：给 <code>defaultPolicy</code> 补一条规则。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：以为待办列表会像「项目记忆」一样跨会话保留</p>
+          <p>症状：退出 <code>npm start</code> 再重新启动，满心以为 <code>/todos</code> 还会显示上次留下的清单，结果看到「（当前待办列表为空）」。<code>todos.ts</code> 的状态是模块级闭包变量，活在当前 Node 进程的内存里——这与 <code>context</code>/<code>permissions</code> 扩展的会话统计、<code>memory</code> 扩展注入的项目记忆是同一种限制（进程重启 = 状态清零），不是本章特有的缺陷，只是待办清单这种「看得见的计划」更容易让人误以为它天然应该被记住。真要跨会话保留计划，需要落盘（比如写进一个 <code>TODOS.json</code>，在 <code>session_start</code> 时读回来），这是留给你探索的方向，本章快照没有实现。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：自动化脚本喂多行输入时，确认提示的应答顺序不能靠猜</p>
+          <p>延续第 06 章坑 1 已经记录的根因：同一个 <code>readline.Interface</code> 上连续多个 <code>question()</code> 调用，会按「谁先问、谁先拿下一行输入」的顺序消费管道喂入的多行文本，而不是按你脑子里设想的「这一行是回答哪个提示」来配对。本章比第 06 章更容易踩这个坑——<code>write_todos</code>/<code>dispatch_subagent</code>/<code>write_file</code> 每一个都可能触发一次确认，具体触发几次、在哪一轮触发，取决于模型当次的调用节奏，不是固定次数（对照 5.3 节，三步编排里一共出现了 5 次确认：<code>write_todos</code> ×3、<code>dispatch_subagent</code> ×1、<code>write_file</code> ×1）。真人在终端上敲键盘时看得见提示、逐条应答，不会有这个问题；但如果要写自动化脚本去驱动它（比如第 09 章的 evals harness），不能简单地把一串 <code>"y\ny\ny\n"</code> 一次性管道喂进去赌顺序对得上，稳妥的做法是监听子进程 stdout，检测到确认提示的文本再回应 <code>y</code>，检测到主循环提示符「你 &gt; 」重新出现再发下一条真实指令。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：把「给子 Agent 一个工具」等同于「子 Agent 就能为所欲为地用它」</p>
+          <p>症状：给子 Agent 显式传了 <code>allowed_tools: ["write_file"]</code> 之类更大的权限之后，以为它就能悄悄地、不受任何约束地写文件——毕竟「子 Agent」听起来像是一个独立的沙箱。事实并非如此：2.2 节讲过，子 Agent 和主 Agent 共用同一份全局钩子注册表，子 Agent 调用 <code>write_file</code> 时，一样要经过第 06 章 permissions 扩展的 <code>before_tool</code> 裁决——该确认的还是会确认、命中 denylist 的还是会被直接拒绝。练习 7-3 的诊断类子 Agent 就是一个具体例子：给了它 <code>run_command</code>，并不意味着它能不受限制地执行任何命令，真正的安全边界始终落在 <code>before_tool</code> 这一层，与调用方是主 Agent 还是子 Agent 无关。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="allowedTools 是第 03 章内核冻结时就写好的构造器参数，此后 ch04（memory）、ch05（context）、ch06（permissions）三章都完全没有传值使用过——直到本章才第一次真正传值，构造出功能收窄的「只读子 Agent」。这条贯穿三章的伏笔时间线，是本章最重要的叙事线索之一。">
+          <p class="quiz-q">1. allowedTools 这个参数是从第几章开始出现在 Agent 构造器里的？在被本章真正传值使用之前，它处于什么状态？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 从第 03 章内核冻结时就已写好，此后 ch04/ch05/ch06 三章都没有传值使用过，本章第一次真正传值构造出只读子 Agent</button></li>
+            <li><button type="button" class="quiz-option">B. 从第 06 章 permissions 引入，此前从未出现过</button></li>
+            <li><button type="button" class="quiz-option">C. 从第 01 章模型接入时就存在，是内核最早实现的功能之一</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="dispatch_subagent 默认给子 Agent READONLY_TOOLS（read_file、list_files），对应「调查目录、给出摘要」这类只看不动手的教学场景；这是 default deny 思路的延伸——不确定子任务具体需要什么能力时，给一个尽可能收窄、后果可控的默认值。">
+          <p class="quiz-q">2. 不显式传 allowed_tools 时，dispatch_subagent 默认给子 Agent 什么工具集，为什么这样设计？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 默认给全部注册工具，因为子 Agent 应该和主 Agent 能力对等</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 默认只给 read_file / list_files 两个只读工具，对应「调查类子任务」场景，是一种保守的安全默认值</button></li>
+            <li><button type="button" class="quiz-option">C. 默认不给任何工具，子 Agent 只能凭自己的知识回答</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="子 Agent 的 messages 对话历史是它自己私有的，跑完即无人再引用；但子 Agent 与主 Agent 共享同一份全局钩子/工具注册表（permissions、memory、context 等扩展的模块级状态），这部分是不隔离的。">
+          <p class="quiz-q">3. 「上下文隔离」具体隔离的是什么？没有隔离的又是什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 隔离的是工具注册表，没有隔离的是对话历史</button></li>
+            <li><button type="button" class="quiz-option">B. 两者都完全隔离，子 Agent 是一个完全独立的沙箱进程</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 隔离的是各自私有的 messages 对话历史，没有隔离的是全局共享的钩子/工具注册表（如 permissions、memory、context 扩展的状态）</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="dispatch.ts 里的 FORBIDDEN_FOR_SUBAGENT 是一个硬编码的 Set，在构造 Agent 实例之前就会把这两个工具名从候选名单里过滤掉，无论调用方在 allowed_tools 里怎么请求都不例外——这层过滤发生在模型看到工具定义之前。">
+          <p class="quiz-q">4. 即便调用方在 allowed_tools 里显式传入了 「dispatch_subagent」，子 Agent 依然拿不到这个工具，为什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 因为 kernel/agent.ts 的构造器会自动拒绝名为 dispatch_subagent 的工具名</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. dispatch.ts 的 FORBIDDEN_FOR_SUBAGENT 会在构造子 Agent 之前把它从候选名单里过滤掉，杜绝递归派生子子 Agent</button></li>
+            <li><button type="button" class="quiz-option">C. 因为 permissions 扩展的 denylist 里专门写了一条拒绝规则</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="extensions/permissions/policy.ts 本章零改动，它的默认规则表不认识这两个第 07 章才出现的新工具名，evaluatePolicy 兜底逻辑「没覆盖到的工具默认转确认」自然生效——这是权限体系接纳新工具时的正常表现，不是 bug。">
+          <p class="quiz-q">5. write_todos 和 dispatch_subagent 每次调用都会触发人工确认，即便 write_todos 完全不碰磁盘，这是为什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. subagent 扩展自己注册了一个 before_tool 钩子，强制要求这两个工具都要确认</button></li>
+            <li><button type="button" class="quiz-option">B. 因为这两个工具都被登记在了 DANGEROUS_COMMAND_PATTERNS 里</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. permissions 的默认规则表不认识这两个新工具名，命中「规则没覆盖到，默认转人工确认」的兜底逻辑</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch07 快照在本机跑通：完整走一遍 write_todos 拆解 → /todos 查看 → dispatch_subagent 派生只读子 Agent → 汇总结果 → 完成剩余待办的编排</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 allowedTools 从第 03 章内核冻结起就已预留、此前两章为什么一直没用上、本章又是如何第一次真正传值构造出只读子 Agent 的</span></label></li>
+          <li><label><input type="checkbox"> <span>能用真实 token 数字说清「上下文隔离」具体指什么——子 Agent 内部达到的请求峰值，与主 Agent 紧接着下一轮请求的实际涨幅，两者为什么对不上号</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 FORBIDDEN_FOR_SUBAGENT（构造时过滤）与 kernel/agent.ts 执行侧兜底之间的纵深防御关系</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 write_todos/dispatch_subagent 为什么每次都会触发确认，这与 ch06 permissions 是什么关系</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 todos 状态为什么是进程内存级、不跨进程持久化</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清「子 Agent 与主 Agent 共享全局注册表、只有对话历史被真正隔离」这条 D20③ 定稿取舍</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a> —— 系统梳理 prompt chaining、routing、parallelization、orchestrator-workers 等编排模式，本章 dispatch_subagent 的「主 Agent 派发、子 Agent 执行、汇总结论」正是 orchestrator-workers 模式的一个最小教学实现。</li>
+          <li><a href="https://www.anthropic.com/engineering/multi-agent-research-system" target="_blank" rel="noopener">Anthropic 工程博客《How we built our multi-agent research system》</a> —— 真实生产级多智能体系统的设计细节，包括并行派发子 Agent、结果聚合、成本控制等本章明确留白的复杂度，可作为 3.4 节「为什么不做并发派发」的延伸参照。</li>
+          <li><a href="https://code.claude.com/docs/en/best-practices" target="_blank" rel="noopener">Claude Code 官方最佳实践文档</a> —— 官方对任务拆解、待办清单、subagent 编排等实践的第一手说明，可与 3.5 节的对照表一起读。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 08 章《MCP 与外部集成》。本章讲的是「怎么让 Agent 自己把大任务拆开、分头去干」，下一章要处理的是「怎么把外部世界的能力接进来」——标准协议、生态接入、自定义 hooks，miniharness 会学会通过 Model Context Protocol 连接到课程代码之外的真实服务。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

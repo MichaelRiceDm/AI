@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的房间 · 默认简约</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --bg:#f7f6f3; --ink:#22211e; --muted:#8f8b82; --line:#e7e4dd;
+    --card:#ffffff; --accent:#d97941; --accent-soft:#f7e9dd;
+  }
+  body { background:var(--bg); color:var(--ink); font-family:"PingFang SC","Microsoft YaHei",sans-serif; min-height:100vh; overflow-x:hidden; }
+  img.ico { width:100%; height:100%; object-fit:contain; }
+  .wrap { max-width:900px; margin:0 auto; padding:38px 26px 56px; }
+
+  /* ===== 唤醒界面 ===== */
+  #wake {
+    position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center;
+    background:var(--bg); transition:opacity .55s ease, visibility .55s;
+  }
+  #wake.off { opacity:0; visibility:hidden; }
+  .wake-inner { text-align:center; position:relative; z-index:2; }
+  .wake-mark {
+    width:72px; height:72px; margin:0 auto 26px; border-radius:50%;
+    background:var(--accent-soft); display:flex; align-items:center; justify-content:center;
+    animation:breath 3.2s ease-in-out infinite;
+  }
+  .wake-mark .dot { width:18px; height:18px; border-radius:50%; background:var(--accent); }
+  @keyframes breath { 0%,100%{box-shadow:0 0 0 0 rgba(217,121,65,.18)} 50%{box-shadow:0 0 0 18px rgba(217,121,65,0)} }
+  .wake-inner h1 { font-size:32px; font-weight:700; letter-spacing:8px; }
+  .wake-inner .date { margin-top:12px; font-size:13px; letter-spacing:3px; color:var(--muted); }
+  #wakeBtn {
+    margin-top:44px; border:none; background:var(--ink); color:#fff;
+    font-size:14px; letter-spacing:4px; padding:15px 52px; border-radius:999px; cursor:pointer;
+    transition:transform .2s, box-shadow .2s;
+  }
+  #wakeBtn:hover { transform:translateY(-2px); box-shadow:0 12px 26px rgba(34,33,30,.22); }
+  .ripple {
+    position:fixed; border-radius:50%; background:var(--accent);
+    transform:scale(0); opacity:.9; pointer-events:none; z-index:101;
+  }
+  .ripple.go { animation:ripple .6s ease-out forwards; }
+  @keyframes ripple { to { transform:scale(28); opacity:0; } }
+
+  /* ===== 主界面 ===== */
+  #app { opacity:0; transition:opacity .5s ease; }
+  #app.on { opacity:1; }
+
+  header { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:26px; }
+  .hello h1 { font-size:30px; font-weight:700; letter-spacing:-.5px; }
+  .hello h1 .dot { color:var(--accent); }
+  .hello .sub { margin-top:7px; font-size:12.5px; color:var(--muted); letter-spacing:2px; }
+
+  /* 常驻区 */
+  .resident {
+    display:flex; align-items:center; gap:18px; margin-bottom:34px;
+    background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px 20px;
+  }
+  .resident .w-ic { width:40px; height:40px; flex-shrink:0; }
+  .resident .w-temp { font-size:22px; font-weight:700; }
+  .resident .w-meta { font-size:12px; color:var(--muted); margin-top:2px; }
+  .resident .sep { width:1px; height:34px; background:var(--line); }
+  .resident .r-text { font-size:13px; color:var(--muted); line-height:1.7; flex:1; }
+  .resident .r-text b { color:var(--ink); }
+
+  /* 插件入口：规格网格 */
+  .plugins { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:18px; }
+  .tile {
+    position:relative;
+    background:var(--card); border:1px solid var(--line); border-radius:20px;
+    padding:22px 14px 18px; text-align:center; cursor:pointer; transition:all .16s ease;
+  }
+  .tile:hover { transform:translateY(-3px); border-color:var(--accent); box-shadow:0 12px 26px rgba(34,33,30,.08); }
+  .tile:active { transform:scale(.97); }
+  .tile .ic { width:44px; height:44px; margin:0 auto 12px; }
+  .tile .t-name { font-size:14.5px; font-weight:700; }
+  .tile .t-desc { margin-top:6px; font-size:11.5px; color:var(--muted); }
+  .tile.no-sum .t-desc { display:none; }
+  .sum-toggle {
+    position:absolute; top:9px; right:9px; border:none; background:var(--accent-soft);
+    color:var(--accent); font-size:10px; letter-spacing:1px; padding:3px 8px; border-radius:999px;
+    cursor:pointer; opacity:0; transition:opacity .15s;
+  }
+  .tile:hover .sum-toggle { opacity:1; }
+  .sum-toggle.off { background:var(--line); color:var(--muted); text-decoration:line-through; }
+
+  /* 业务页 */
+  .page { display:none; }
+  .page.active { display:block; animation:fadeIn .24s ease; }
+  @keyframes fadeIn { from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:none} }
+  .page-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:22px; }
+  .page-head h2 { font-size:22px; font-weight:700; }
+  .back { border:none; background:var(--ink); color:#fff; font-size:13px; padding:9px 20px; border-radius:999px; cursor:pointer; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:22px; }
+  .amount { font-size:40px; font-weight:700; letter-spacing:-1px; }
+  .amount small { font-size:13px; font-weight:400; color:var(--muted); margin-left:8px; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; padding:11px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .row:last-child { border-bottom:none; }
+  .row b { font-variant-numeric:tabular-nums; }
+  .mt { margin-top:16px; }
+  .section-title { font-size:12px; letter-spacing:3px; color:var(--muted); margin-bottom:10px; text-transform:uppercase; }
+  .curve svg { width:100%; height:110px; display:block; }
+  .tag { display:inline-block; font-size:12px; border:1px solid var(--ink); border-radius:999px; padding:4px 14px; margin:4px 6px 0 0; }
+  .tag.hl { background:var(--ink); color:#fff; }
+  .note { margin-top:14px; font-size:12.5px; color:var(--muted); }
+  footer { margin-top:44px; font-size:11px; letter-spacing:2px; color:var(--muted); text-align:center; text-transform:uppercase; }
+  footer a { color:var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 唤醒界面 -->
+  <div id="wake">
+    <div class="wake-inner">
+      <div class="wake-mark"><div class="dot"></div></div>
+      <h1>我的房间</h1>
+      <div class="date" id="wakeDate"></div>
+      <button id="wakeBtn">轻触唤醒</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header>
+      <div class="hello">
+        <h1 id="greeting">你好<span class="dot">.</span></h1>
+        <div class="sub" id="dateLine"></div>
+      </div>
+    </header>
+
+    <!-- 常驻区：天气 + 文本 -->
+    <section class="resident">
+      <div class="w-ic"><img class="ico" src="../../../Asset/openmoji/sun.svg" alt="天气"></div>
+      <div><div class="w-temp">26°</div><div class="w-meta">上海 · 多云</div></div>
+      <div class="sep"></div>
+      <div class="r-text">记录第 <b>12</b> 天 —— 坚持的每一天，都在让房间慢慢长出自己的样子。</div>
+    </section>
+
+    <!-- 插件入口 -->
+    <section class="plugins" id="tiles"></section>
+
+    <footer>默认简约 · 主题 01 &nbsp;|&nbsp; <a href="../../index.html">← 返回</a></footer>
+  </div>
+
+  <!-- 业务页 -->
+  <section class="page" id="page-ledger">
+    <div class="page-head"><h2>记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>较上月 ↓8%</small></div>
+      <div class="row mt"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-fitness">
+    <div class="page-head"><h2>健身</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周训练 · 3/5 练</div>
+      <div class="curve">
+        <svg viewBox="0 0 800 110" preserveAspectRatio="none">
+          <polyline points="20,92 150,80 280,88 410,58 540,70 670,36 780,20"
+                    fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="20" cy="92" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="280" cy="88" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="540" cy="70" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="780" cy="20" r="5" fill="var(--ink)"/>
+        </svg>
+      </div>
+      <div class="note">曲线在往上走，保持住。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-bar">
+    <div class="page-head"><h2>酒柜</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周 3 杯</div>
+      <div class="row"><span>Old Fashioned</span><b>8/2</b></div>
+      <div class="row"><span>Negroni</span><b>8/1</b></div>
+      <div class="row"><span>Gin Tonic</span><b>7/31</b></div>
+      <div class="note">周六要不要试个新配方？</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-garden">
+    <div class="page-head"><h2>花园</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">我的花园</div>
+      <div>
+        <span class="tag hl">连续 12 天</span>
+        <span class="tag">记账 12 天</span>
+        <span class="tag">训练 8 次</span>
+        <span class="tag">调酒 3 杯</span>
+      </div>
+      <div class="note">坚持记录的每一天，都会让花园里多长一点新芽。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-game">
+    <div class="page-head"><h2>独立游戏</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">工作角 · 进行中</div>
+      <div class="row"><span>玩法原型</span><b>70%</b></div>
+      <div class="bar-track mt"><div class="bar-fill" style="width:70%"></div></div>
+      <div class="mt"><span class="tag hl">✓ 玩法验证</span><span class="tag">→ 美术方向</span><span class="tag">发行</span></div>
+      <div class="note">这个角落长在你的房间里。</div>
+    </div>
+  </section>
+</div>
+
+<script>
+const PLUGINS = [
+  { id:"ledger",  name:"记账",     icon:"../../../Asset/openmoji/moneybag.svg",     desc:"本月 ¥2,340", summary:false },
+  { id:"fitness", name:"健身",     icon:"../../../Asset/openmoji/weightlifter.svg", desc:"本周 3/5 练", summary:true  },
+  { id:"bar",     name:"酒柜",     icon:"../../../Asset/openmoji/cocktail.svg",     desc:"本周 3 杯",   summary:true  },
+  { id:"garden",  name:"花园",     icon:"../../../Asset/openmoji/seedling.svg",     desc:"连续 12 天",  summary:true  },
+  { id:"game",    name:"独立游戏", icon:"../../../Asset/openmoji/videogame.svg",    desc:"原型 70%",   summary:true  },
+];
+const tiles = document.getElementById("tiles");
+
+function renderTiles() {
+  tiles.innerHTML = PLUGINS.map(p => `
+    <div class="tile ${p.summary ? "" : "no-sum"}" onclick="openPage('${p.id}')">
+      <button class="sum-toggle ${p.summary ? "" : "off"}" onclick="event.stopPropagation();toggleSum('${p.id}')">摘要</button>
+      <div class="ic"><img class="ico" src="${p.icon}" alt="${p.name}"></div>
+      <div class="t-name">${p.name}</div>
+      <div class="t-desc">${p.desc}</div>
+    </div>`).join("");
+}
+function toggleSum(id) {
+  const p = PLUGINS.find(x => x.id === id);
+  if (p) p.summary = !p.summary;
+  renderTiles();
+}
+
+// 唤醒：涟漪扩散 → 主界面浮现
+document.getElementById("wakeBtn").addEventListener("click", e => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const ri = document.createElement("div");
+  ri.className = "ripple";
+  const size = Math.max(innerWidth, innerHeight) * 0.8;
+  ri.style.width = ri.style.height = size + "px";
+  ri.style.left = (r.left + r.width/2 - size/2) + "px";
+  ri.style.top = (r.top + r.height/2 - size/2) + "px";
+  document.body.appendChild(ri);
+  requestAnimationFrame(() => ri.classList.add("go"));
+  setTimeout(() => {
+    document.getElementById("wake").classList.add("off");
+    document.getElementById("app").classList.add("on");
+    ri.remove();
+  }, 380);
+});
+
+function openPage(id) {
+  document.getElementById("app").style.display = "none";
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  document.getElementById("page-" + id).classList.add("active");
+  window.scrollTo(0, 0);
+}
+function goHome() {
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  document.getElementById("app").style.display = "block";
+}
+
+// 问候 + 日期
+const now = new Date();
+const h = now.getHours();
+const g = h < 6 ? "夜深了" : h < 12 ? "早上好" : h < 18 ? "下午好" : "晚上好";
+document.getElementById("greeting").innerHTML = g + "<span class='dot'>.</span>";
+const week = ["日","一","二","三","四","五","六"][now.getDay()];
+const line = `${now.getMonth()+1}月${now.getDate()}日 · 周${week} · 记录第 12 天`;
+document.getElementById("dateLine").textContent = line;
+document.getElementById("wakeDate").textContent = `${now.getMonth()+1}月${now.getDate()}日 · 周${week}`;
+
+renderTiles();
+</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>琉璃拟态 · AI×游戏</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { min-height:100vh; font-family:"Microsoft YaHei","PingFang SC",sans-serif; color:#fff; overflow-x:hidden; background:linear-gradient(125deg, #667eea 0%, #764ba2 28%, #f093fb 58%, #f5576c 100%); }
+  .blob { position:fixed; border-radius:50%; filter:blur(70px); opacity:.55; z-index:0; pointer-events:none; }
+  .b1 { width:480px; height:480px; background:#ff9a9e; top:-140px; left:-100px; animation:float 14s ease-in-out infinite; }
+  .b2 { width:420px; height:420px; background:#a18cd1; bottom:-120px; right:-80px; animation:float 18s ease-in-out infinite reverse; }
+  .b3 { width:300px; height:300px; background:#fbc2eb; top:38%; left:62%; animation:float 22s ease-in-out infinite; }
+  @keyframes float { 0%,100%{transform:translate(0,0) scale(1)} 50%{transform:translate(40px,-30px) scale(1.08)} }
+  .wrap { position:relative; z-index:1; max-width:1060px; margin:0 auto; padding:52px 22px 80px; }
+  header { text-align:center; margin-bottom:36px; }
+  h1 { font-size:44px; font-weight:800; letter-spacing:2px; text-shadow:0 4px 30px rgba(255,255,255,.25); }
+  .sub { margin-top:10px; font-size:13px; opacity:.82; letter-spacing:3px; }
+  .tabs { display:flex; justify-content:center; gap:12px; margin-top:24px; flex-wrap:wrap; }
+  .tab { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.35); color:#fff; padding:10px 22px; border-radius:999px; font-size:13px; letter-spacing:1px; cursor:pointer; backdrop-filter:blur(10px); transition:all .2s; }
+  .tab:hover { background:rgba(255,255,255,.26); transform:translateY(-2px); }
+  .tab.active { background:#fff; color:#5b4b8a; font-weight:700; box-shadow:0 8px 26px rgba(255,255,255,.35); }
+  .badge { display:inline-block; margin-bottom:14px; padding:6px 16px; border-radius:999px; font-size:12px; letter-spacing:2px; background:rgba(255,255,255,.2); border:1px solid rgba(255,255,255,.4); backdrop-filter:blur(8px); }
+  .glass-card { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.32); backdrop-filter:blur(18px) saturate(160%); -webkit-backdrop-filter:blur(18px) saturate(160%); border-radius:22px; box-shadow:0 18px 46px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.38); padding:26px 26px 20px; transition:transform .22s ease, box-shadow .22s ease; }
+  .glass-card:hover { transform:translateY(-6px); box-shadow:0 26px 60px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.42); }
+  .glass-card h2 { font-size:17px; font-weight:700; letter-spacing:.4px; }
+  .glass-card p { margin-top:9px; font-size:13px; line-height:1.8; opacity:.88; }
+  .glass-card .meta { margin-top:13px; display:flex; align-items:center; gap:14px; font-size:12px; opacity:.75; }
+  .glass-card .src { background:rgba(255,255,255,.24); border:1px solid rgba(255,255,255,.35); padding:2px 12px; border-radius:999px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px,1fr)); gap:22px; }
+  .head-line { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
+  .cat-label { font-size:14px; letter-spacing:3px; font-weight:700; }
+  footer { text-align:center; margin-top:48px; font-size:13px; opacity:.72; }
+  footer a { color:#fff; }
+</style>
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+<div class="wrap">
+  <header>
+    <div class="badge" id="badge">✦ 全分类资讯 · 轻盈频道 ✦</div>
+    <h1>琉璃资讯台</h1>
+    <p class="sub">GLASSMORPHISM DAILY · 今日份灵感</p>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+  </header>
+  <div class="head-line"><span class="cat-label" id="catLabel">AI 资讯</span><span id="liveMark"></span></div>
+  <div class="grid" id="feed"></div>
+  <footer>琉璃拟态 · 风格 04 / 20 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveMark = document.getElementById("liveMark");
+const badge = document.getElementById("badge");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  feedEl.innerHTML = items.map(it => `
+    <article class="glass-card">
+      <h2>${e(it.t)}</h2><p>${e(it.d || "")}</p>
+      <div class="meta"><span class="src">${e(it.s || "AI")}</span><span>${e(it.tm || "")}</span></div>
+    </article>`).join("");
+  liveMark.textContent = live ? "● 实时抓取中" : "";
+  if (live) badge.textContent = "✦ " + CAT_CN[key] + " · 实时源 ✦";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

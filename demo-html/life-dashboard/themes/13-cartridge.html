@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>卡带时代 · 我的房间</title>
+<style>
+  :root{--bg:#1b1b22;--silver:#b8bec6;--red:#e5484d;--blue:#3f8cff}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:#e8ecf2;font-family:"Courier New",monospace;min-height:100vh}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:90;opacity:.1;background:repeating-linear-gradient(0deg,transparent 0 3px,#000 3px 4px)}
+  body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:91;opacity:.06;background:radial-gradient(ellipse at center,transparent 55%,#000)}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:34px 20px 56px}
+
+  /* 唤醒：卡带插入 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .4s,visibility .4s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-cart{display:inline-block;background:linear-gradient(180deg,#2a2a34,#14141a);border:3px solid var(--silver);padding:16px 36px;border-radius:8px 8px 0 0;box-shadow:0 12px 0 #0c0c11,0 16px 0 rgba(184,190,198,.3);position:relative;animation:insert .8s ease both}
+  @keyframes insert{from{transform:translateY(-46px);opacity:0}to{transform:none;opacity:1}}
+  .wake-cart::after{content:"";position:absolute;bottom:-12px;left:0;right:0;height:12px;background:repeating-linear-gradient(90deg,var(--silver) 0 12px,var(--bg) 12px 18px);border-bottom:3px solid var(--silver)}
+  .wake-cart h1{font-size:24px;letter-spacing:3px;color:var(--blue);text-shadow:0 0 14px rgba(63,140,255,.6)}
+  .wake-cart .lbl{position:absolute;top:7px;right:9px;font-size:9px;color:#888}
+  .wake-sub{margin-top:34px;text-align:center;font-size:12px;color:#7a7f8a;letter-spacing:2px}
+  #wakeBtn{margin:20px auto 0;display:block;background:var(--red);border:2px solid var(--silver);color:#fff;font-family:inherit;font-size:13px;letter-spacing:2px;padding:11px 34px;cursor:pointer;box-shadow:0 4px 0 #7e1f23;transition:all .1s}
+  #wakeBtn:hover{transform:translateY(-1px);box-shadow:0 5px 0 #7e1f23,0 0 18px rgba(229,72,77,.5)}
+
+  header{margin-bottom:20px}
+  .hello h1{font-size:24px;letter-spacing:2px;color:var(--blue);text-shadow:0 0 12px rgba(63,140,255,.5)}
+  .hello .sub{margin-top:6px;font-size:11.5px;color:#7a7f8a;letter-spacing:1px}
+  .resident{display:flex;align-items:center;gap:14px;margin-bottom:24px;border:2px solid #3d3d4a;border-radius:10px;background:linear-gradient(180deg,#23232d,#17171e);padding:13px 16px;font-size:12.5px}
+  .resident .w-temp{font-size:20px;color:var(--blue);font-weight:700}
+  .resident .r-text{flex:1;text-align:right;color:#a6adb8}
+  .resident .r-text b{color:var(--red)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:20px}
+  .tile{position:relative;border:2px solid #3d3d4a;border-radius:10px;background:linear-gradient(180deg,#282833,#1d1d26);padding:20px 12px 16px;text-align:center;cursor:pointer;transition:all .15s}
+  .tile::before{content:"";position:absolute;top:-7px;left:12px;height:7px;display:flex;gap:3px;background:repeating-linear-gradient(90deg,var(--silver) 0 6px,transparent 6px 9px)}
+  .tile:hover{transform:translateY(-4px);border-color:var(--blue)}
+  .tile .ic{width:40px;height:40px;margin:0 auto 10px}
+  .tile .t-name{font-size:14px;letter-spacing:1px}
+  .tile .t-name::before{content:"▣ ";color:var(--red)}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;color:#7a7f8a}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:8px;right:8px;background:none;border:1px solid #3d3d4a;color:#7a7f8a;font-size:10px;padding:2px 6px;cursor:pointer;opacity:0;transition:opacity .15s;font-family:inherit}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .2s ease}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+  .page-head h2{font-size:20px;letter-spacing:1px;color:var(--blue)}
+  .back{background:var(--red);border:2px solid var(--silver);color:#fff;font-family:inherit;font-size:12px;padding:7px 16px;cursor:pointer}
+  .back:hover{box-shadow:0 0 14px rgba(229,72,77,.5)}
+  .card{border:2px solid #3d3d4a;border-radius:10px;background:linear-gradient(180deg,#23232d,#17171e);padding:18px}
+  .amount{font-size:34px;font-weight:700;color:var(--blue)}
+  .amount small{font-size:12px;color:#7a7f8a;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #34343f;font-size:13px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:10.5px;letter-spacing:2px;color:var(--red);margin-bottom:9px}
+  .note{margin-top:13px;font-size:11.5px;color:#7a7f8a}
+  footer{margin-top:40px;text-align:center;font-size:10.5px;color:#6a6f7a;letter-spacing:2px}
+  footer a{color:var(--blue)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="wake">
+    <div style="text-align:center">
+      <div class="wake-cart"><span class="lbl">ROOM-8</span><h1>MY ROOM</h1></div>
+      <div class="wake-sub">// INSERT CARTRIDGE TO CONTINUE</div>
+      <button id="wakeBtn">▶ INSERT</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><div><h1 id="g">你好</h1><div class="sub" id="dl"></div></div></header>
+    <section class="resident"><span class="w-temp">26°</span><span>上海·多云</span><span class="r-text">记录第 <b>12</b> 天 · 存档完好</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>卡带时代 · 主题 13 &nbsp;|&nbsp; <a href="index.html">← BACK</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← BACK</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">SUM</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .5s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好");document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

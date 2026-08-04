@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- TODO(chapter-author)：改标题为「chNN 章名 · 从零构建 AI Agent」 -->
+  <title>chNN 章名占位 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<!-- TODO(chapter-author)：data-chapter 改为本章 slug（与文件名一致，如 ch02-agent-loop） -->
+<body data-root="../" data-chapter="chNN-slug" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成，勿手写内容） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">基础篇 · chNN · miniharness vX.X</p>
+          <h1>章名占位</h1>
+          <p class="chapter-meta">本章产出：占位（对齐设计文档第 5 节「本章产出」列）</p>
+        </header>
+
+        <!-- ============================================================
+             以下为八段式骨架（设计文档第 6 节）。
+             每段标题用 <h2>（右侧 TOC 从 h2 生成），段内小节用 <h3>。
+             各组件完整用法与约定见 assets/README.md（唯一组件参考）。
+             ============================================================ -->
+
+        <h2>1. 本章目标</h2>
+        <p>占位：学完能做到什么，一句话 + 验收标准。</p>
+        <!-- callout 示例（三种：callout-info / callout-tip / callout-warn）：
+        <div class="callout callout-info">
+          <p class="callout-title">标题可省略</p>
+          <p>正文……</p>
+        </div>
+        -->
+
+        <h2>2. 概念与原理</h2>
+        <p>占位：图解（内联 SVG）+ 通俗讲解。</p>
+        <!-- 内联 SVG 图示：颜色一律用 diagram-* class 跟随主题，勿写死。
+        <svg viewBox="0 0 560 120" role="img" aria-label="图示说明">
+          <rect class="diagram-box" x="10" y="30" width="150" height="60" rx="10"/>
+          <rect class="diagram-box-accent" x="220" y="30" width="150" height="60" rx="10"/>
+          <text class="diagram-text" x="85" y="65" text-anchor="middle" font-size="14">节点</text>
+          <line class="diagram-line" x1="160" y1="60" x2="220" y2="60"/>
+        </svg>
+        -->
+
+        <h2>3. 设计思路</h2>
+        <p>占位：为什么这么设计，对比 Claude Code 的做法。</p>
+
+        <h2>4. 源码解析</h2>
+        <p>占位：先给「本章 diff 一览」，再逐段拆解，新增行高亮。</p>
+        <!-- 代码块示例：
+             data-lang: ts / js / json / bash
+             data-add:  diff 新增行高亮，如 "3-5,9"（行号从 1 起）
+             data-collapse: 超长代码折叠，值为默认展示行数（配合第 5 段完整代码用）
+             复制按钮由 JS 自动注入，勿手写；代码内 & < > 需转义。
+        <figure class="code-block" data-lang="ts" data-add="4-6">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const messages: Message[] = [];
+
+while (true) {
+  const reply = await llm.chat(messages);
+  if (!hasToolUse(reply)) break;
+  messages.push(await runTools(reply));
+}</code></pre>
+        </figure>
+        -->
+
+        <h2>5. 完整代码与运行演示</h2>
+        <p>占位：快照代码（超长用 data-collapse 折叠）+ 静态终端组件展示真实运行记录。</p>
+        <!-- 静态终端示例（着色 span 手工标注：t-prompt/t-cmd/t-dim/t-ok/t-err）：
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — npx tsx agent.ts</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">npx tsx agent.ts "列出当前目录"</span>
+<span class="t-dim">[tool_use] list_files { path: "." }</span>
+agent.ts  llm.ts  tools.ts
+<span class="t-ok">✔ 任务完成</span></pre>
+        </div>
+        -->
+
+        <h2>6. 动手练习</h2>
+        <p>占位：2~3 道，答案默认折叠。</p>
+        <!-- 练习折叠示例（exercise-body / answer-body 包裹层必须保留）：
+        <details class="exercise">
+          <summary>练习 N-1：题目一句话</summary>
+          <div class="exercise-body">
+            <p>题面……</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body"><p>答案……</p></div>
+            </details>
+          </div>
+        </details>
+        -->
+
+        <h2>7. 常见坑</h2>
+        <p>占位：真实会踩的错误和调试方法（callout-warn 很适合这里）。</p>
+
+        <h2>8. 自测与延伸阅读</h2>
+        <p>占位：章末 quiz + 验收清单（勾选存 localStorage）+ 延伸阅读。</p>
+        <!-- quiz 示例（一题一个容器；data-correct 恰好一个；feedback 段必须保留）：
+        <div class="quiz" data-quiz data-explain="解析文案（可省略 data-explain）。">
+          <p class="quiz-q">1. 题目……？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 干扰项</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 正确项</button></li>
+            <li><button type="button" class="quiz-option">C. 干扰项</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        -->
+        <!-- 验收清单示例（一章一个；条目只增不删，文字必须包 <span>）：
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>验收项一</span></label></li>
+          <li><label><input type="checkbox"> <span>验收项二</span></label></li>
+        </ul>
+        -->
+        <!-- 延伸阅读的站外普通超链接允许 https://，但禁止加载任何外部资源：
+        <ul>
+          <li><a href="https://example.com/xxx" target="_blank" rel="noopener">某工程博客文章</a></li>
+        </ul>
+        -->
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <!-- AI 助教（D19）：悬浮「问助教」入口，学员自带 key、浏览器直连；离线/无 key 自动降级为外链兜底，不影响学习。用法见 assets/README.md 第 16 节 -->
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

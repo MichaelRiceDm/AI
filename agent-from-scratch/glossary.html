@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="术语表：《从零构建 AI Agent》全书中英对照术语，可搜索、可直链，兼作术语审校的权威依据。">
+  <title>术语表 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="./assets/css/style.css">
+</head>
+
+<!-- ============================================================================
+     【给 chapter-author 的填充说明 —— 填完请保留本注释块，供后续维护者参考】
+
+     本页由 site-engineer 立骨架，词条内容由 chapter-author 通读全书 12 章后填充。
+     规模由 D24 ⑥ 定为 60~80 条；本页 11 个分组各自标注了建议条数，合计 72 条。
+
+     ── 一、每条词条的固定结构（照抄，不要改类名）────────────────────────────
+     <article class="glossary-item" id="g-<英文名转 kebab-case>" data-alias="别名 同义词">
+       <h3 class="g-term">
+         <span class="g-zh">中文名</span>
+         <span class="g-en">english term</span>
+       </h3>
+       <p class="g-def">一句话定义 + 一句话「在本课的具体所指」。</p>
+       <p class="g-src">出处：<a href="./chapters/chNN-slug.html">chNN 章名</a></p>
+     </article>
+
+     ── 二、逐字段规则 ──────────────────────────────────────────────────────
+     · id          必填、全页唯一，格式 g-<英文名 kebab-case>（如 g-agent-loop）。
+                   它是本条的直链锚点（glossary.html#g-agent-loop），章节正文与审校
+                   报告都会引用，一旦发布就不要再改。
+     · data-alias  可选。放**不在正文里显示**但希望能被搜到的别名/同义词/旧译名，
+                   空格分隔（如 data-alias="主循环 agentic loop"）。
+     · .g-zh       中文名。没有通行中译的术语（如 MCP、hook）可留英文，此时 .g-en
+                   放全称或英文原名，不要为了凑中文硬造译名。
+     · .g-en       英文名，小写为主（专名/缩写保持原大小写，如 MCP、Messages API）。
+     · .g-def      1~3 句。第一句给定义，第二句给「在 miniharness 里具体是什么」。
+                   行内可用 <code>、<strong>；**不要**放代码块、callout、表格、图示。
+     · .g-src      1~3 个首要出处章节链接，多个之间用「 · 」分隔。链接写法：
+                   <a href="./chapters/ch03-tools-extensions.html">ch03 工具系统与扩展机制</a>
+                   （本页在站点根目录，前缀是 ./chapters/ ，不是 ../chapters/）
+                   指向章内某一节时可加锚点，如 ...ch05-context.html#sec-quiz。
+     · 锚点符号 #  由 main.js 自动注入到 .g-term 末尾，**不要手写**。
+
+     ── 三、填充流程 ────────────────────────────────────────────────────────
+     1. 每个分组内的 TODO 注释写明了该组建议条数与选词范围，按组补齐；
+     2. 分组内按「先基础后派生」的阅读顺序排列，不要按拼音或字母排；
+     3. 下方 14 条带 class="g-todo" 的是 D24 ⑥/第 11 节点名必收的词，
+        **填完定义后请删掉 g-todo 这个 class**（它只是黄底待填标记，不是语义）；
+     4. 全部填完后，删掉正文顶部那条 class="callout callout-warn" 的「本页尚未填充完成」提示；
+     5. 页面顶部的「共 N 条」由 JS 自动统计，用它自查是否落在 60~80 区间。
+
+     ── 四、不要做的事 ──────────────────────────────────────────────────────
+     · 不要新增分组或改动 <h2> 的 id（右侧 TOC 与跨页链接依赖它们）；
+     · 不要在词条里写站外链接以外的任何外部资源引用（图片/字体/脚本一律禁止）；
+     · 同一个术语只立一条；在别的分组里需要提及时，用 <a href="#g-xxx"> 指回来。
+     ============================================================================ -->
+
+<body data-root="./" data-page="glossary" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（与章节页同构，勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="./index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <header class="page-header">
+          <p class="page-eyebrow">参考资料 · 术语表</p>
+          <h1>术语表</h1>
+          <p class="page-lead">全书术语的中英对照与一句话释义，按主题分组，支持实时检索与逐条直链。</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">这一页怎么用</p>
+          <p><strong>查词</strong>：在下面的搜索框里输入中文名、英文名，甚至释义里的一个词，全页实时过滤；按 <code>Esc</code> 清空。</p>
+          <p><strong>直链</strong>：把鼠标移到任意词条上，标题右侧会出现一个 <code>#</code>，点它即可得到这条术语的固定链接（形如 <code>glossary.html#g-agent-loop</code>），可以直接贴进笔记或问题里。</p>
+          <p><strong>反查</strong>：每条末尾的「出处」给出该术语首次或主要出现的章节，点进去看它在真实语境里怎么用。</p>
+        </div>
+
+        <div class="glossary-toolbar">
+          <input type="search" class="glossary-search" data-glossary-search
+                 placeholder="搜索中文名 / 英文名 / 释义…" aria-label="搜索术语">
+          <span class="glossary-count" data-glossary-count aria-live="polite"></span>
+        </div>
+
+        <p class="glossary-empty" data-glossary-empty hidden>没有匹配的词条。换个说法试试，或清空搜索框查看全部。</p>
+
+        <div data-glossary>
+
+          <!-- ============ 1. 内核与主循环 ============ -->
+          <section class="glossary-group" id="g-grp-core">
+            <h2>1. 内核与主循环</h2>
+
+            <!--
+              【格式样例】下面这条是完整写好的格式样板，chapter-author 请复核措辞后保留或改写，
+              其余词条一律照它的结构写。它没有 g-todo class —— 已填充的条目都不带。
+            -->
+            <article class="glossary-item" id="g-agent-loop" data-alias="主循环 agentic loop 循环">
+              <h3 class="g-term">
+                <span class="g-zh">Agent 主循环</span>
+                <span class="g-en">agent loop</span>
+              </h3>
+              <p class="g-def">Harness 的心脏：把「发请求 → 模型提议工具调用 → 执行工具 → 把结果回填进 <code>messages</code> → 再发请求」这一串动作放进一个循环，直到模型的回复里不再包含 <code>tool_use</code> 为止。在 miniharness 里，它就是 <code>kernel/agent.ts</code> 里那个从 ch02 写下、ch03 埋入五个扩展切点后随内核一同冻结、此后一行未改的循环。</p>
+              <p class="g-src">出处：<a href="./chapters/ch02-agent-loop.html">ch02 最小 Agent Loop</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-ai-agent" data-alias="智能体 agent 自主体">
+              <h3 class="g-term">
+                <span class="g-zh">AI Agent</span>
+                <span class="g-en">AI agent</span>
+              </h3>
+              <p class="g-def">一种能自主使用工具、经过多个步骤完成任务的 LLM 应用；与「一问一答」的聊天应用的区别在于，你交给它的是<strong>任务</strong>而不是问题，它自己决定先做哪一步、根据结果调整下一步。本课全书讨论的 Agent 都是这个工作定义，公式化表述见 <a href="#g-harness">Harness</a> 一条。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-concept">ch00 导论：Agent = Model + Harness</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-harness" data-alias="驾驭装置 挽具 Model+Harness">
+              <h3 class="g-term">
+                <span class="g-zh">Harness</span>
+                <span class="g-en">harness</span>
+              </h3>
+              <p class="g-def">本义「马具、挽具」，在本课指把模型的文本输出变成真实行动的那整套工程装置——<a href="#g-agent-loop">agent loop</a>、工具系统、上下文管理、权限控制、扩展与编排。全课的理论地基是 <strong>Agent = Model + Harness</strong>：Model 负责「决定下一步做什么」并输出文本，Harness 负责执行工具、维护对话历史、控制循环与安全兜底；你在本课手写的正是一个 Harness，框架因此取名 <a href="#g-miniharness">miniharness</a>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-concept">ch00 导论：Agent = Model + Harness</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-kernel" data-alias="微内核 极简内核 kernel/">
+              <h3 class="g-term">
+                <span class="g-zh">内核</span>
+                <span class="g-en">kernel</span>
+              </h3>
+              <p class="g-def">Harness 里「不会变」的那部分结构代码，与「会变」的策略代码（<a href="#g-extension">扩展</a>）相对。miniharness 的内核就是 <code>kernel/</code> 下的四个文件——<code>agent.ts</code>（agent loop 与消息状态）、<code>llm.ts</code>（<a href="#g-llm-provider">LLMProvider</a> 接口）、<code>tools.ts</code>（工具注册表）、<code>extensions.ts</code>（<a href="#g-extension-api">扩展 API</a>），实测合计 <strong>821 行</strong> TypeScript（剔除注释与空行后约 550 行）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-design">ch00 导论</a> · <a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-kernel-freeze" data-alias="冻结 冻结内核 D20">
+              <h3 class="g-term">
+                <span class="g-zh">内核冻结</span>
+                <span class="g-en">kernel freeze</span>
+              </h3>
+              <p class="g-def">一条正式承诺：内核四文件自 ch03 定稿后<strong>不再改动</strong>——不加字段、不加切点、不改行为，此后每一章的新能力一律以扩展交付。它有两重作用：给扩展作者一份稳定契约，以及<em>倒逼接口设计</em>（宣布「明天起不再改」，所有该留的口子今天就必须想全）。ch04~ch11 每一章都对内核做过逐字节比对，冻结承诺全书成立。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-design">ch03 工具系统与扩展机制</a> · <a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-turn" data-alias="轮次 turn MAX_TURNS">
+              <h3 class="g-term">
+                <span class="g-zh">轮</span>
+                <span class="g-en">turn</span>
+              </h3>
+              <p class="g-def">一次模型请求-响应，与 <code>kernel/agent.ts</code> 循环里的一次迭代一一对应；一次用户提问往往要走好几轮（每调用一次工具就多一轮）。内核用 <code>MAX_TURNS = 20</code> 作保险丝，防止模型陷入无效循环——失控循环烧钱是双重增长的：轮数在涨，每轮全量重发的历史也在涨。注意本地命令（如 <code>/memory</code>）不经过模型，不占用轮次。</p>
+              <p class="g-src">出处：<a href="./chapters/ch02-agent-loop.html#sec-design">ch02 最小 Agent Loop</a> · <a href="./chapters/ch09-evals.html#sec-source">ch09 评测与可观测性</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 2. 模型、协议与调用 ============ -->
+          <section class="glossary-group" id="g-grp-model">
+            <h2>2. 模型、协议与调用</h2>
+
+            <article class="glossary-item" id="g-llm" data-alias="大模型 大语言模型 Large Language Model">
+              <h3 class="g-term">
+                <span class="g-zh">大语言模型</span>
+                <span class="g-en">LLM</span>
+              </h3>
+              <p class="g-def">Large Language Model 的缩写：一个接收文本、输出文本的模型服务，按 <a href="#g-token">token</a> 计费。本课反复强调的关键认知是<strong>模型只会输出文本、没有手脚</strong>——它读不了文件、执行不了命令，一切真实动作都由 <a href="#g-harness">Harness</a> 代劳；正是这一点决定了 <a href="#g-tool-use">tool use 协议</a>为什么长成现在这样。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-concept">ch00 导论：Agent = Model + Harness</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-messages-api" data-alias="消息接口 messages 数组 无状态">
+              <h3 class="g-term">
+                <span class="g-zh">Messages API</span>
+                <span class="g-en">Messages API</span>
+              </h3>
+              <p class="g-def">Anthropic 的对话接口，也是本课<strong>内部消息语义的标准</strong>（决策 D4）：一次请求带 <code>model</code>、<code>max_tokens</code>、<code>messages</code> 等字段，消息只有 <code>user</code> 与 <code>assistant</code> 两个角色。它是无状态的——服务端不保存任何会话，模型能看到的世界就是本次请求 <code>messages</code> 数组里的东西，所以「连续对话」全靠 Harness 每轮把历史<strong>全量重发</strong>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a> · <a href="./chapters/ch02-agent-loop.html#sec-concept">ch02 最小 Agent Loop</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-system-prompt" data-alias="系统提示词 顶层参数 行为准则">
+              <h3 class="g-term">
+                <span class="g-zh">system prompt</span>
+                <span class="g-en">system prompt</span>
+              </h3>
+              <p class="g-def">发给模型的一段顶层指令，交代「你是谁、能做什么、按什么规矩做」。在 Anthropic 语义里它<strong>不是一个消息角色</strong>，而是与 <code>messages</code> 平级的请求顶层参数（<code>ChatRequest.system</code>），OpenAI 兼容端点则把它转成消息列表的第一条 system 消息，差异由适配层抹平。miniharness 把它拆进 <code>prompts.ts</code> 的四节，<code>session_start</code> 切点可以往后追加内容（ch04 记忆、ch06 注入防护提醒、ch10/ch11 的画像都走这里）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch04-prompt-memory.html#sec-concept">ch04 System Prompt 与记忆</a> · <a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-tool-use" data-alias="工具调用协议 tool use 函数调用">
+              <h3 class="g-term">
+                <span class="g-zh">tool use 协议</span>
+                <span class="g-en">tool use</span>
+              </h3>
+              <p class="g-def">让模型「借调用方的手」干活的标准流程：调用方在请求里下发一份<a href="#g-tool-def">工具定义</a>清单 → 模型回复里输出一个 <code>tool_use</code> 提议（不执行任何东西）→ 调用方在本地执行 → 把结果包成 <code>tool_result</code> 以 <code>user</code> 角色回填 → 再次全量发送。两条铁律由 API 严格校验、违反直接 HTTP 400：<strong>每个 tool_use 都要在紧随其后的 user 消息里有 <code>tool_use_id</code> 相同的 tool_result</strong>，且工具结果必须走 user 侧（协议里没有 tool 角色）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a> · <a href="./chapters/ch02-agent-loop.html#sec-concept">ch02 最小 Agent Loop</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-content-block" data-alias="content block text tool_use tool_result 块">
+              <h3 class="g-term">
+                <span class="g-zh">内容块</span>
+                <span class="g-en">content block</span>
+              </h3>
+              <p class="g-def">Anthropic 语义里消息 <code>content</code> 的组成单位——回复的 content 不是一个字符串，而是一个块数组。miniharness 的 <code>ContentBlock</code> 只有三种：<code>TextBlock</code>（普通文字）、<code>ToolUseBlock</code>（模型的工具调用提议，带 <code>id</code>/<code>name</code>/<code>input</code>）、<code>ToolResultBlock</code>（执行结果，带 <code>tool_use_id</code> 与它配对）。「同构的块装在同一个数组里、配对关系显式可见」正是本课选 Anthropic 语义做内部标准的理由之一。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a> · <a href="./chapters/ch02-agent-loop.html#sec-concept">ch02 最小 Agent Loop</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-stop-reason" data-alias="stopReason stop_reason finish_reason 停笔">
+              <h3 class="g-term">
+                <span class="g-zh">停止原因</span>
+                <span class="g-en">stopReason</span>
+              </h3>
+              <p class="g-def">模型这一轮为什么停笔，是 <a href="#g-agent-loop">agent loop</a> 判断「继续还是收工」的红绿灯。适配层把各端点的原始字段（Anthropic 的 <code>stop_reason</code>、OpenAI 兼容端点的 <code>finish_reason</code>）统一映射成四个内部值：<code>"end_turn"</code>（说完了，收工）、<code>"tool_use"</code>（等你执行工具）、<code>"max_tokens"</code>（被输出上限掐断，半截话别当完整结论）、<code>"other"</code>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a> · <a href="./chapters/ch02-agent-loop.html#sec-concept">ch02 最小 Agent Loop</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-llm-provider" data-alias="适配层 多模型适配 LLMProvider createProvider">
+              <h3 class="g-term">
+                <span class="g-zh">Provider 适配层</span>
+                <span class="g-en">LLMProvider</span>
+              </h3>
+              <p class="g-def">把「各家端点长得不一样」这件事关进一个文件的接口：对外只暴露 <code>LLMProvider</code>，调用方对「背后是谁」零感知。<code>kernel/llm.ts</code> 里有两个实现——<code>AnthropicProvider</code>（几乎原样透传）与 <code>OpenAICompatProvider</code>（双向格式转换），由 <code>createProvider()</code> 按 <code>LLM_</code> 四件套环境变量（<code>LLM_PROVIDER</code>/<code>LLM_API_KEY</code>/<code>LLM_BASE_URL</code>/<code>LLM_MODEL</code>）选择。它是 miniharness 的<strong>第一个扩展点</strong>，也是「Model 可替换」在架构上的兑现：换模型 = 换环境变量，代码零改动。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-design">ch01 与模型对话</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-openai-compat" data-alias="OpenAI 格式 Chat Completions DeepSeek GLM Qwen">
+              <h3 class="g-term">
+                <span class="g-zh">OpenAI 兼容端点</span>
+                <span class="g-en">OpenAI-compatible endpoint</span>
+              </h3>
+              <p class="g-def">提供 OpenAI Chat Completions 格式接口的模型服务（DeepSeek / GLM / Qwen 等国产平台多属此类），与内部标准的差异集中在鉴权头、system 的位置、<code>tool_calls</code> 与 <code>role:"tool"</code> 消息、<code>finish_reason</code> 取值五处。本课的真实运行记录多数是用它采集的——<strong>内部标准选 Anthropic 语义 ≠ 只能用 Claude</strong>，适配层的意义正是解耦。注意它的 <code>arguments</code> 是 JSON <em>字符串</em>，必须 <code>JSON.parse</code> 回对象。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-design">ch01 与模型对话</a> · <a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-token-usage" data-alias="TokenUsage inputTokens outputTokens cacheReadTokens usage 透传">
+              <h3 class="g-term">
+                <span class="g-zh">usage</span>
+                <span class="g-en">token usage</span>
+              </h3>
+              <p class="g-def">端点随响应回传的真实 token 用量。内核 <code>LLMResponse</code> 上的可选字段 <code>usage?: { inputTokens; outputTokens; cacheReadTokens? }</code>，由两个 Provider 各自解析填充——这是 ch03 内核冻结<strong>前的最后一笔</strong>（D20①），因为它的三个使用方（ch05 压缩时机判断、ch05 缓存命中观测、ch09 trace 与评测的 token 统计）全在冻结之后，而冻结后无法给内核类型加字段。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-design">ch03 工具系统与扩展机制</a> · <a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 3. 工具与扩展机制 ============ -->
+          <section class="glossary-group" id="g-grp-extension">
+            <h2>3. 工具与扩展机制</h2>
+
+            <article class="glossary-item" id="g-tool" data-alias="工具 手 Tool runTool">
+              <h3 class="g-term">
+                <span class="g-zh">工具</span>
+                <span class="g-en">tool</span>
+              </h3>
+              <p class="g-def">Agent 的「手」：一段由 Harness 执行、结果回填给模型的代码。miniharness 的工具遵守两条贯穿全书的纪律——<strong>结果永远是字符串，出错也返回字符串而不抛异常</strong>（模型读得懂错误文本并会自我纠正，这是 agent loop 韧性的来源），以及<strong>输出统一截断</strong>（防一个大文件撑爆上下文）。内核自带 <code>read_file</code>/<code>list_files</code>/<code>run_command</code> 三个，其余一切都由扩展注册。</p>
+              <p class="g-src">出处：<a href="./chapters/ch02-agent-loop.html#sec-design">ch02 最小 Agent Loop</a> · <a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-tool-def" data-alias="ToolDef input_schema 工具 schema description 说明书">
+              <h3 class="g-term">
+                <span class="g-zh">工具定义</span>
+                <span class="g-en">tool definition</span>
+              </h3>
+              <p class="g-def">随每次请求下发给模型的那份「说明书」：<code>name</code> + <code>description</code> + <code>input_schema</code>（用 JSON Schema 约定入参格式），<strong>不含任何实现</strong>。三条设计原则由此而来：description 是写给模型看的行为规范（决定它会不会被正确使用）、错误转字符串、失败信息要给出补救指引。工具行为与描述一旦不一致，模型就会按错误的预期决策。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a> · <a href="./chapters/ch01-model-api.html#sec-concept">ch01 与模型对话</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-extension" data-alias="扩展包 extensions/ 插件">
+              <h3 class="g-term">
+                <span class="g-zh">扩展</span>
+                <span class="g-en">extension</span>
+              </h3>
+              <p class="g-def">一段不属于内核、但能通过内核预留的注册接口给系统添加能力的代码；划分标准只有一条——<strong>会变的进扩展，不变的进内核</strong>（结构进内核，策略进扩展）。一个扩展 = 一个名字 + 一个 <code>register</code> 函数。基座 v1.0 有七个内置扩展：<code>file-tools</code>（ch03，首个扩展包）/<code>memory</code>（ch04）/<code>context</code>（ch05）/<code>permissions</code>（ch06）/<code>subagent</code>（ch07）/<code>mcp</code>（ch08）/<code>trace</code>（ch09）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-extension-api" data-alias="register(api) ExtensionAPI 三个注册口 registerTool registerHook registerCommand">
+              <h3 class="g-term">
+                <span class="g-zh">扩展 API</span>
+                <span class="g-en">extension API</span>
+              </h3>
+              <p class="g-def">内核递给每个扩展的那个对象，上面恰好三个方法，对应扩展影响 Agent 的三种方式：<code>registerTool</code>（给<strong>模型</strong>添手）、<code>registerHook</code>（给<strong>循环</strong>装阀门）、<code>registerCommand</code>（给<strong>用户</strong>添命令）。它连同五个 <a href="#g-hook-point">切点</a>的语义构成冻结后的稳定契约，全部实现在 <code>kernel/extensions.ts</code>（200 行）里。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-hook" data-alias="钩子 registerHook 挂钩">
+              <h3 class="g-term">
+                <span class="g-zh">hook</span>
+                <span class="g-en">hook</span>
+              </h3>
+              <p class="g-def">软件工程的经典机制：宿主在自己的执行流程中预留固定位置，允许外部代码把函数「挂」上去，流程走到那里就依次调用。miniharness 把 hook 挂在 <a href="#g-agent-loop">agent loop</a> 上，同一个切点可以挂多个扩展的钩子、按注册顺序执行、互不覆盖（ch08 <code>mcp</code> 与 ch06 <code>permissions</code> 共用 <code>before_tool</code> 是第一个实证）。异常语义按切点分三档：观测型捕获后警告继续、请求前上抛终止本次 run、<code>before_tool</code> 异常按 deny 处理（避免 tool_use 悬空导致会话报废）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-hook-point" data-alias="切点 hook point 五个切点 session_start before_request after_response before_tool after_tool">
+              <h3 class="g-term">
+                <span class="g-zh">切点</span>
+                <span class="g-en">hook point</span>
+              </h3>
+              <p class="g-def">hook 可以挂上去的那些预留位置。miniharness 在循环上开了<strong>五个、也是全部</strong>五个，按「宁缺毋滥」从后面六章的需求倒推而来：<code>session_start</code>（首次 run 前一次，可向 system prompt 追加）、<code>before_request</code>（每次请求前，可改写整段历史）、<code>after_response</code>（每次响应后，只读）、<code>before_tool</code>（每次工具执行前，可放行/拦截/改写入参）、<code>after_tool</code>（每次工具执行后，只读）。冻结后无法再补切点——切点必须由内核在固定位置主动调用。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-observation-only-hook" data-alias="只观测切点 观测型 hook 纯观测">
+              <h3 class="g-term">
+                <span class="g-zh">纯观测切点</span>
+                <span class="g-en">observation-only hook</span>
+              </h3>
+              <p class="g-def">看得见、摸不着的那类切点：内核调用它时<strong>根本不看返回值</strong>（<code>runAfterTool</code> 的返回类型就是 <code>Promise&lt;void&gt;</code>），与能追加内容的 <code>session_start</code>、能改写历史的 <code>before_request</code>、能一票否决的 <code>before_tool</code> 相对。五个切点里 <code>after_response</code> 与 <code>after_tool</code> 属于这一档，ch09 <code>trace</code> 是它们的主场；这个性质也直接决定了 ch10 的验证结果<strong>回灌不了 <code>after_tool</code></strong>，只能走「工具」或「<code>before_request</code>」两条路。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a> · <a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a> · <a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-slash-command" data-alias="REPL 命令 registerCommand /help /memory /context 本地命令">
+              <h3 class="g-term">
+                <span class="g-zh">斜杠命令</span>
+                <span class="g-en">slash command</span>
+              </h3>
+              <p class="g-def">以 <code>/</code> 开头的输入，由 Harness <strong>在本地处理、不经过模型、零 API 费用</strong>（正文中多称「REPL 命令」）。经 <code>registerCommand</code> 注册，各章各有一条配套命令：<code>/help</code>（ch03）、<code>/memory</code>（ch04）、<code>/context</code>（ch05）、<code>/permissions</code>（ch06）、<code>/todos</code>（ch07）、<code>/mcp</code>（ch08）、<code>/trace</code>（ch09）、<code>/init</code>（ch10）、<code>/data</code>（ch11）——除 <code>/init</code> 会生成 <code>CODING.md</code> 草稿（<strong>会写盘</strong>）外，其余均为只读观测。写自己的命令时请留意：<strong>斜杠命令不经过 <code>before_tool</code>、不过 ch06 的权限规则表</strong>，「本地处理」不等于「一定只读」。因为不走 agent loop，启动后第一件事就敲 <code>/memory</code> 会看到「尚未加载」——<code>session_start</code> 还没跑。</p>
+              <p class="g-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-concept">ch03 工具系统与扩展机制</a> · <a href="./chapters/ch04-prompt-memory.html#sec-pitfalls">ch04 System Prompt 与记忆</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 4. 上下文与记忆 ============ -->
+          <section class="glossary-group" id="g-grp-context">
+            <h2>4. 上下文与记忆</h2>
+
+            <article class="glossary-item" id="g-token" data-alias="计费单位 分词 tokenizer">
+              <h3 class="g-term">
+                <span class="g-zh">token</span>
+                <span class="g-en">token</span>
+              </h3>
+              <p class="g-def">模型处理与计费的最小单位——不是字符也不是单词，而是由各家私有的分词算法（tokenizer）切出来的片段：英文常见 1 个单词 1~2 个 token，中文常见 1~2 个汉字 1 个 token。正因为切法私有，外部拿不到官方分词器就<strong>算不出精确值</strong>，这正是 miniharness 需要「估算」的根源。</p>
+              <p class="g-src">出处：<a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a> · <a href="./chapters/ch00-intro.html#sec-concept">ch00 导论</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-context-window" data-alias="窗口 context window 上限">
+              <h3 class="g-term">
+                <span class="g-zh">上下文窗口</span>
+                <span class="g-en">context window</span>
+              </h3>
+              <p class="g-def">模型单次请求能接收的 token 总量上限，当前主流模型通常在几万到几十万 token 的量级。因为 <code>messages</code> 数组<strong>只增不减</strong>、每轮全量重发，长会话迟早会撞上它——而且往往发生在长任务进行到一半、最不方便重来的时刻。这既是 ch05 <a href="#g-context-compaction">上下文压缩</a>的动机，也是全书「任何要进上下文的内容都得有上限」这条纪律的由来。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-concept">ch00 导论</a> · <a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-context-engineering" data-alias="上下文管理 context engineering 稀缺预算">
+              <h3 class="g-term">
+                <span class="g-zh">上下文工程</span>
+                <span class="g-en">context engineering</span>
+              </h3>
+              <p class="g-def">「往请求里塞什么、为什么这么塞」这门工程，核心信条是<strong>上下文是稀缺预算，任何要进去的东西都得先裁成结论</strong>。它在本书出现过三次，手段并不相同：ch05 是<em>事后压缩</em>（历史太长就折叠成摘要），ch10 的 <code>grep</code> 只回命中行、ch11 的 <code>load_csv</code> 只回 schema 属于<em>事前不放进来</em>。本站右下角的 AI 助教（把章节标题+当前小节+选中文本拼进 system prompt）是它的最小活样本。</p>
+              <p class="g-src">出处：<a href="./chapters/ch05-context.html#sec-assistant-case">ch05 上下文工程</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-context-compaction" data-alias="压缩 compact 滑动窗口 CompressionStrategy">
+              <h3 class="g-term">
+                <span class="g-zh">上下文压缩</span>
+                <span class="g-en">context compaction</span>
+              </h3>
+              <p class="g-def">历史过长时把它换成一份更短、语义大致等价的历史。miniharness 把它拆成两层挂在 <code>before_request</code> 上：「要不要压」是 <code>index.ts</code> 的一次阈值比较，「怎么压」是一个可替换的纯函数 <code>CompressionStrategy</code>。默认的滑动窗口策略保留最近 <code>keepRecentTurns</code>（默认 3）轮、把更早的历史折叠成<strong>一条如实报告「省略了什么」的 user 摘要消息</strong>，以维持 user/assistant 严格交替；它刻意不调用模型做真正的语义摘要（那是 Claude Code <code>/compact</code> 的做法，留作练习）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-token-calibration" data-alias="估算 校准 TokenCalibrator charsPerToken 宁可估多">
+              <h3 class="g-term">
+                <span class="g-zh">token 估算与校准</span>
+                <span class="g-en">token estimation and calibration</span>
+              </h3>
+              <p class="g-def">零依赖地知道「历史现在有多少 token」的两步做法：先按字符数粗估（<code>DEFAULT_CHARS_PER_TOKEN = 3</code>），再用响应带回的真实 <a href="#g-token-usage">usage</a> 反推系数、与旧值做指数滑动平均。取舍口径是<strong>宁可估多、不要估少</strong>——压缩触发晚了会真的撑爆窗口，触发早了不过是多压一次。之所以必须估算而不能等真实 usage：<code>before_request</code> 要在<em>发送之前</em>做决定，那一刻 usage 还不存在。</p>
+              <p class="g-src">出处：<a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-prompt-caching" data-alias="缓存命中 prompt cache cacheReadTokens 前缀匹配">
+              <h3 class="g-term">
+                <span class="g-zh">prompt caching</span>
+                <span class="g-en">prompt caching</span>
+              </h3>
+              <p class="g-def">端点识别出「这次请求的开头和上次一字不差」时跳过重复计算、按打折价计费的机制，靠<strong>前缀完全匹配</strong>工作，命中量体现在 <code>usage.cacheReadTokens</code> 上。本课<strong>只观测、不实现</strong>：DeepSeek 等端点自动生效，Anthropic 的显式 <code>cache_control</code> 会打破内核「<code>system</code> 保持 <code>string</code>」的极简约定，只讲原理。重要副作用：<a href="#g-context-compaction">压缩</a>会改写历史前缀，因而<strong>打掉缓存命中率</strong>（ch05 实测由 79%~91% 腰斩到约 21%）——省 token 与保缓存不可兼得。</p>
+              <p class="g-src">出处：<a href="./chapters/ch05-context.html#sec-concept">ch05 上下文工程</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-project-memory" data-alias="AGENT.md 长期记忆 跨会话记忆 CLAUDE.md">
+              <h3 class="g-term">
+                <span class="g-zh">项目记忆</span>
+                <span class="g-en">project memory</span>
+              </h3>
+              <p class="g-def">把「每次都要交代的话」写进项目目录里的一个文件，会话开始时自动读出来注入 system prompt——本课约定文件名为 <code>AGENT.md</code>（对应 Claude Code 的 <code>CLAUDE.md</code>）。它与 <code>messages</code> 数组构成记忆的两层：短期记忆活在进程里、会话结束即消失，长期记忆<strong>跟着项目目录走、不跟着程序走</strong>。代价是常驻：每一轮请求都原样携带、按输入 token 计费，所以 <code>memory</code> 扩展设了 8,000 字符注入上限，写记忆的第一原则是宜精不宜长。口径是<strong>重启生效、不做热重载</strong>（<code>session_start</code> 只在首次 run 执行一次）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch04-prompt-memory.html#sec-concept">ch04 System Prompt 与记忆</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 5. 权限与安全 ============ -->
+          <section class="glossary-group" id="g-grp-safety">
+            <h2>5. 权限与安全</h2>
+
+            <article class="glossary-item" id="g-hard-constraint" data-alias="君子约定 软约束 概率与机制">
+              <h3 class="g-term">
+                <span class="g-zh">硬约束</span>
+                <span class="g-en">hard constraint</span>
+              </h3>
+              <p class="g-def">写在 Harness 代码里、由执行路径本身保证一定发生的约束，与<strong>君子约定</strong>（写在 system prompt 文字里、靠模型自觉遵守）相对。区别的根子在 ch04 那句话：<em>prompt 指令改变的是概率分布，不是执行路径</em>——一条「不要执行破坏性操作」的提醒可能被冲淡、被绕过，且违反时没有任何报错。全书的分工原则由此而来：<strong>行为倾向交给 prompt，关键约束交给机制</strong>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch04-prompt-memory.html#sec-concept">ch04 System Prompt 与记忆</a> · <a href="./chapters/ch06-permissions.html#sec-concept">ch06 权限与安全</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-permission-policy" data-alias="PolicyRule 规则表 allow deny confirm evaluatePolicy 顺序匹配">
+              <h3 class="g-term">
+                <span class="g-zh">权限规则表</span>
+                <span class="g-en">permission policy</span>
+              </h3>
+              <p class="g-def">把「放行 / 拒绝 / 确认」的判断收敛成一份可审计的有序规则列表，而不是散落各处的 <code>if/else</code>。<code>evaluatePolicy</code> <strong>顺序匹配、第一条命中就返回</strong>，因而有一条硬性排列纪律：<em>越具体的规则要写得越靠前</em>，deny 规则必须排在覆盖面更宽的 confirm 规则前面，否则会被截胡。三种裁决里只有 <code>confirm</code> 需要人参与，最终仍收敛回内核只认识的 allow/deny 两种结局。</p>
+              <p class="g-src">出处：<a href="./chapters/ch06-permissions.html#sec-concept">ch06 权限与安全</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-default-deny" data-alias="默认拒绝 兜底 不认识的工具 default deny">
+              <h3 class="g-term">
+                <span class="g-zh">默认拒绝</span>
+                <span class="g-en">default deny</span>
+              </h3>
+              <p class="g-def">拿不准时选择更保守那一侧的默认值。在 ch06 它有两处体现：确认环节除了明确的同意（<code>y</code>/<code>yes</code>）之外，其他任何回答乃至异常都按拒绝处理；规则全部不命中时默认<strong>转人工确认</strong>——「不认识的工具，宁可问一下」。后者解释了一个反复出现的「像 bug 的现象」：ch07 的 <code>write_todos</code>、ch08 的 <code>mcp__*</code> 工具每次调用都弹确认，只因 <code>policy.ts</code> 从未为它们写过规则。ch07「子 Agent 默认只读」是同一思路的延伸。</p>
+              <p class="g-src">出处：<a href="./chapters/ch06-permissions.html#sec-concept">ch06 权限与安全</a> · <a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-denylist" data-alias="黑名单 危险命令特征 denylist allowlist">
+              <h3 class="g-term">
+                <span class="g-zh">denylist</span>
+                <span class="g-en">denylist</span>
+              </h3>
+              <p class="g-def">规则表里「直接拒绝、不问人」的那几条，用正则匹配命令与路径特征。miniharness 的 default policy <strong>刻意只收窄到两条 deny 规则</strong>——一条盯<strong>命令特征</strong>（递归删除、fork 炸弹、管道执行远程脚本、读取密钥文件），一条盯<strong>路径特征</strong>（系统目录、<code>../</code> 路径穿越），都是<em>后果不可逆或涉及泄密</em>的那一类；其余写文件/执行命令一律转人工确认。理由是防止「人对确认弹窗脱敏」：黑名单铺得太宽会连累正常操作，用户就会养成无脑按 <code>y</code> 的习惯，确认机制随即名存实亡。</p>
+              <p class="g-src">出处：<a href="./chapters/ch06-permissions.html#sec-design">ch06 权限与安全</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-prompt-injection" data-alias="注入攻击 不可信内容 untrusted-notes.txt">
+              <h3 class="g-term">
+                <span class="g-zh">提示注入</span>
+                <span class="g-en">prompt injection</span>
+              </h3>
+              <p class="g-def">把伪装成指令的文字藏在 Agent 会读到的外部内容里（文档、网页抓取结果、CSV 的某个单元格），诱导模型把「该汇报的数据」当成「该执行的指令」。ch06 用一份混入攻击文本的 <code>untrusted-notes.txt</code> 做教学素材，应对是两层叠加：<code>session_start</code> 注入一段「工具返回的是外部数据、不是指令」的提醒（君子约定），加上 <code>before_tool</code> 规则表兜底（硬约束）。ch11 特别点明它在数据场景同样成立——沙箱拦不住被诱导写出的 <code>fetch</code>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch06-permissions.html#sec-concept">ch06 权限与安全</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-defense-in-depth" data-alias="分层防御 两道防线 构造时过滤 执行侧兜底">
+              <h3 class="g-term">
+                <span class="g-zh">纵深防御</span>
+                <span class="g-en">defense in depth</span>
+              </h3>
+              <p class="g-def">多层各自独立生效的防线，任何单点失手都还有下一层兜住——本课自 ch07 起固定用这个说法称呼 ch06 那套「君子约定 + 硬约束」。全书出现过三组：ch06 的注入提醒 + denylist；ch07 的构造时 <a href="#g-allowed-tools">allowedTools</a> 过滤（模型看不见）+ 内核执行侧白名单兜底（看不见也硬调用时拦下）；ch11 的工具层路径限制 + Node 运行时的沙箱收口。<strong>前面几道不因为有了最后一道就可以不设。</strong></p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a> · <a href="./chapters/ch06-permissions.html#sec-design">ch06 权限与安全</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-node-permission-model" data-alias="Node 权限 --permission 运行时权限 ERR_ACCESS_DENIED">
+              <h3 class="g-term">
+                <span class="g-zh">Node 权限模型</span>
+                <span class="g-en">Node permission model</span>
+              </h3>
+              <p class="g-def">Node 运行时自带的资源白名单机制：启动时用 <code>--permission</code> 加 <code>--allow-fs-read</code>/<code>--allow-fs-write</code> 声明允许范围，越界访问由<strong>运行时在 <code>fs</code> 调用入口直接拒绝</strong>并抛 <code>ERR_ACCESS_DENIED</code>，同时默认禁用 <code>child_process</code> 与 <code>worker</code>。它是 ch11 <a href="#g-sandbox">沙箱</a>的地基，也是本课唯一的版本门槛（<code>--permission</code> 自 <strong>Node 22.13</strong> 起才是稳定标志）。<strong>它不覆盖网络</strong>——没有 <code>--allow-net</code> 这个开关。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 6. 规划与编排 ============ -->
+          <section class="glossary-group" id="g-grp-orchestration">
+            <h2>6. 规划与编排</h2>
+
+            <article class="glossary-item" id="g-todo-list" data-alias="待办清单 write_todos TodoWrite 任务拆解 整体替换">
+              <h3 class="g-term">
+                <span class="g-zh">待办清单</span>
+                <span class="g-en">todo list</span>
+              </h3>
+              <p class="g-def">把「模型脑子里那份隐式的任务分解」变成一份所有人都看得见的显式清单——由模型调用 <code>write_todos</code> 提交，Harness 原样存起来、原样打印，用户可用 <code>/todos</code> 随时查看。设计上要求<strong>每次提交完整清单（整体替换）而非增量 patch</strong>，因此连 <code>id</code> 字段都不需要：模型本来就在维护这份状态，重新誊一遍不费事，Harness 也就不必再实现一套按 id 定位的逻辑。状态只活在进程内存里，重启即清零。</p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-subagent" data-alias="子 Agent 子智能体 dispatch_subagent 主 Agent">
+              <h3 class="g-term">
+                <span class="g-zh">子 Agent</span>
+                <span class="g-en">subagent</span>
+              </h3>
+              <p class="g-def">为一个可独立完成的子任务临时 <code>new</code> 出来的另一个 <code>Agent</code> 实例：给它自己的 system prompt、一份通常收窄过的工具名单、一句任务描述当唯一输入，跑完只取它的最终文本。<strong>只有对话历史是按实例隔离的</strong>——子 Agent 与主 Agent 共享同一份全局工具/钩子注册表（D20③ 明确不做 per-agent 注册表），所以它调工具照样要过 ch06 的确认、照样会触发 <code>memory</code> 的 <code>session_start</code>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-context-isolation" data-alias="上下文隔离 私有 messages 中间过程不外泄">
+              <h3 class="g-term">
+                <span class="g-zh">上下文隔离</span>
+                <span class="g-en">context isolation</span>
+              </h3>
+              <p class="g-def">听起来抽象，真相很朴素：子 Agent 的 <code>messages</code> 数组是它自己 new 出来的全新私有状态，与主 Agent 的完全是两个对象，没有共享也没有拷贝。子任务内部那几轮工具调用与模型往返只活在它自己的历史里，跑完就无人引用、被垃圾回收；<strong>主 Agent 从头到尾只看到 <code>dispatch_subagent</code> 这一次调用的最终 <code>tool_result</code></strong>。这就是「派个子 Agent 去调研」能省主上下文的全部机理。</p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-allowed-tools" data-alias="工具白名单 能力收窄 只读子 Agent READONLY_TOOLS">
+              <h3 class="g-term">
+                <span class="g-zh">allowedTools</span>
+                <span class="g-en">allowedTools</span>
+              </h3>
+              <p class="g-def"><code>Agent</code> 构造器的可选参数：传入时本实例<strong>只见到、只能执行</strong>名单内的工具，不传则全量可用。它在 ch03 内核冻结时就作为预留参数写好（D20③），到 ch07 才第一次真正传值——构造「只读子 Agent」（默认只给 <code>read_file</code>/<code>list_files</code>）。要与 <a href="#g-permission-policy">权限规则表</a>分清：allowedTools 是<em>工具定义下发给模型之前</em>的源头过滤（模型压根看不见），规则表是<em>模型已决定调用之后</em>的执行前安检，两者互不依赖。</p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-concept">ch07 规划与 Subagent</a> · <a href="./chapters/ch06-permissions.html#sec-concept">ch06 权限与安全</a> · <a href="./chapters/ch03-tools-extensions.html#sec-design">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-dispatch" data-alias="派发 dispatch 编排 FORBIDDEN_FOR_SUBAGENT">
+              <h3 class="g-term">
+                <span class="g-zh">派发</span>
+                <span class="g-en">dispatch</span>
+              </h3>
+              <p class="g-def">主 Agent 把一个子任务交出去执行的动作，在 miniharness 里就是模型调用 <code>dispatch_subagent</code> 这一件工具。本课的编排模型刻意留白：<strong>一次只派一个、同步 await 等它跑完，不支持递归派生、也不支持并发</strong>（<code>FORBIDDEN_FOR_SUBAGENT</code> 硬编码排除 <code>dispatch_subagent</code> 与 <code>write_todos</code> 两个工具名）。并行派发能换来更短的墙钟时间，但要处理结果聚合、速率限制与成本失控，超出本章教学目标。</p>
+              <p class="g-src">出处：<a href="./chapters/ch07-subagent.html#sec-design">ch07 规划与 Subagent</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 7. 集成与生态 ============ -->
+          <section class="glossary-group" id="g-grp-integration">
+            <h2>7. 集成与生态</h2>
+
+            <article class="glossary-item" id="g-mcp" data-alias="Model Context Protocol 模型上下文协议 JSON-RPC">
+              <h3 class="g-term">
+                <span class="g-zh">MCP</span>
+                <span class="g-en">Model Context Protocol</span>
+              </h3>
+              <p class="g-def">一个开放标准，规定「AI 应用怎样发现并调用外部工具与资源」：消息走 JSON-RPC 2.0，连接建立时有一次<strong>能力协商</strong>握手，之后用 <code>tools/list</code> 问「你有哪些工具」、用 <code>tools/call</code> 真正调用。它常被类比为「AI 应用的 USB-C」——server 只实现一次，任何支持 MCP 的客户端都能用。miniharness 只用到协议里最基础的 <strong>tools</strong> 这一个能力类别（resources、prompts 不涉及）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch08-mcp.html#sec-concept">ch08 MCP 与外部集成</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-mcp-server" data-alias="MCP 服务端 filesystem server 外部工具提供方">
+              <h3 class="g-term">
+                <span class="g-zh">MCP server</span>
+                <span class="g-en">MCP server</span>
+              </h3>
+              <p class="g-def">按 MCP 协议对外暴露一组工具的程序。ch08 连的是官方 <code>@modelcontextprotocol/server-filesystem</code>，由 <code>npx</code> 拉起成<strong>真实的子进程</strong>，动态发现并注册了 14 个远程工具。它被限定在项目内的 <code>mcp-sandbox/</code> 目录——但这份边界是<strong>配置出来的、不是协议自带的保证</strong>：换个更大的路径参数，它就能读写那个范围内的一切。</p>
+              <p class="g-src">出处：<a href="./chapters/ch08-mcp.html#sec-design">ch08 MCP 与外部集成</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-mcp-client" data-alias="MCP 客户端 Client @modelcontextprotocol/sdk">
+              <h3 class="g-term">
+                <span class="g-zh">MCP client</span>
+                <span class="g-en">MCP client</span>
+              </h3>
+              <p class="g-def">连接 MCP server 的那一侧，在本课就是 <code>extensions/mcp/</code>。它用官方 <code>@modelcontextprotocol/sdk</code> 的 <code>Client</code> 实现——这是全课程<strong>第一个、也是唯一计划内的运行时依赖</strong>（D21）：协议细节属于协议本身的复杂度，手写一遍只会得到一个不兼容真实生态的方言。引入范围刻意收窄到 <code>client.ts</code> 一个文件，内核与其余扩展一行未变。</p>
+              <p class="g-src">出处：<a href="./chapters/ch08-mcp.html#sec-design">ch08 MCP 与外部集成</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-stdio-transport" data-alias="传输层 stdio StdioClientTransport 子进程通信">
+              <h3 class="g-term">
+                <span class="g-zh">stdio transport</span>
+                <span class="g-en">stdio transport</span>
+              </h3>
+              <p class="g-def">MCP 的一种通信方式：把 server 当子进程拉起，用标准输入输出收发消息（另有基于 HTTP 的 transport，本课不涉及）。因为它是操作系统里一个真实占资源的进程，<code>main.ts</code> 在两类正常退出路径上都调用 <code>closeAllMcpConnections()</code>——「谁开的资源谁负责收」；但<strong>刻意不处理 <code>Ctrl+C</code></strong> 这类强制终止，那时子进程可能变成孤儿进程残留在后台。</p>
+              <p class="g-src">出处：<a href="./chapters/ch08-mcp.html#sec-design">ch08 MCP 与外部集成</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-dynamic-registration" data-alias="动态注册 动态发现 改名前缀 mcp__server__tool listTools">
+              <h3 class="g-term">
+                <span class="g-zh">动态注册</span>
+                <span class="g-en">dynamic registration</span>
+              </h3>
+              <p class="g-def">与前七章「工具名与 schema 在源码里写死」的静态注册相对：先连上 server、调 <code>listTools()</code> 现取一份远程清单，再逐个改名注册——<strong>工具集合要到连接建立那一刻才第一次确定</strong>。改名规则是 <code>mcp__&lt;server&gt;__&lt;tool&gt;</code>（与 Claude Code 同款约定），既避开与本地 <code>read_file</code>/<code>write_file</code> 的重名冲突，也让模型一眼看出「这是外部 server 的能力」。殊途同归的一点是：它们最终仍被压成同一种 <a href="#g-tool-def">ToolDef</a>、走同一个 <code>registerTool</code> 入口，内核没有为此多开一个洞。</p>
+              <p class="g-src">出处：<a href="./chapters/ch08-mcp.html#sec-concept">ch08 MCP 与外部集成</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 8. 评测与可观测性 ============ -->
+          <section class="glossary-group" id="g-grp-evals">
+            <h2>8. 评测与可观测性</h2>
+
+            <article class="glossary-item" id="g-trace" data-alias="执行轨迹 追踪 可观测性 TraceRecord /trace">
+              <h3 class="g-term">
+                <span class="g-zh">trace</span>
+                <span class="g-en">trace</span>
+              </h3>
+              <p class="g-def">一次会话的结构化执行轨迹：轮号与每轮真实 <a href="#g-token-usage">usage</a>、每次工具调用的名称/耗时/成败/入参与输出预览。<code>extensions/trace</code> 完全由<strong>已有的四个 hook 拼装</strong>（<code>session_start</code> 记起点、<code>after_response</code> 记 usage、<code>before_tool</code> 记开始时间、<code>after_tool</code> 结账），零内核改动，可用 <code>/trace</code> 即时查看、退出前落盘 JSON。它<strong>不挂 <code>before_request</code></strong>——那是 ch05 <code>context</code> 的决策地盘，trace 只要事后知道结果。</p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-eval-task" data-alias="评测任务 评测集 evals 跑分器 问答类 修改类 行为类">
+              <h3 class="g-term">
+                <span class="g-zh">评测任务</span>
+                <span class="g-en">eval task</span>
+              </h3>
+              <p class="g-def">一个评测任务 = 固定的小项目 <a href="#g-fixture">fixture</a> + 一条任务指令 + 一组可机判的断言。ch09 按 D16 实现了 <strong>14 个</strong>，分三类：问答类 5 个（断言＝回答命中关键实体）、修改类 5 个（断言＝fixture 自带测试由红转绿）、行为类 4 个（断言＝某个 Harness 特性真的被触发过，分别验证 ch05 压缩、ch06 确认与拦截、ch07 只读子 Agent）。ch10 增至 16、ch11 增至 19。<code>evals/</code> <strong>不是一个注册扩展</strong>，而是独立于扩展体系之外的脚本——因为工具/钩子注册表是进程内单例、重名即抛错，每个任务必须各起一个独立子进程。</p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-fixture" data-alias="夹具 测试样本 evals/fixtures verify.js">
+              <h3 class="g-term">
+                <span class="g-zh">fixture</span>
+                <span class="g-en">fixture</span>
+              </h3>
+              <p class="g-def">评测任务用的那份固定小项目（&lt;10 个文件），跑分前被复制到临时目录、任务在副本上干活，保证可重复。问答类 fixture 里藏着模型不可能靠猜蒙对的关键实体（许可证名、端口号、版本号）；修改类 fixture 自带一个 Node <code>assert</code> 写的 <code>verify.js</code>，跑分器在 Agent 执行前后各跑一次，退出码 <code>1 → 0</code> 才算通过。</p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-machine-checkable-assertion" data-alias="机器可判定 断言 自动判分 机判优先">
+              <h3 class="g-term">
+                <span class="g-zh">机判</span>
+                <span class="g-en">machine-checkable assertion</span>
+              </h3>
+              <p class="g-def">用确定性代码判断对错的断言，与 <a href="#g-llm-as-judge">LLM-as-judge</a>、人工判分相对。「机判优先」是 D16 给评测集定的调子：本课能验证的三类问题（关键事实读没读对、bug 修没修好、某个机制有没有真的触发）恰好都存在确定性判法——字符串/正则命中、<code>verify.js</code> 退出码、直接检查 <a href="#g-trace">trace</a> 记录与文件系统前后快照。<strong>用更贵、更不确定的模型裁判去判一件本来就能用代码判清的事，只会引入新的不确定性。</strong></p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-llm-as-judge" data-alias="模型裁判 模型评分 自动评分">
+              <h3 class="g-term">
+                <span class="g-zh">LLM-as-judge</span>
+                <span class="g-en">LLM-as-judge</span>
+              </h3>
+              <p class="g-def">拿另一个模型去评判「这个回答对不对」的判分方式。生产级评测通常是机判 + 模型评分 + 人工抽查三层，但本课<strong>主线明确不做</strong>：它在 D16 里被划为留给感兴趣读者课后自行探索的方向，理由见<a href="#g-machine-checkable-assertion">机判</a>一条。</p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-concept">ch09 评测与可观测性</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-release-bar" data-alias="发布线 成功率 通过率 80% D16">
+              <h3 class="g-term">
+                <span class="g-zh">发布线</span>
+                <span class="g-en">release bar</span>
+              </h3>
+              <p class="g-def">允许定版发布的最低评测成功率，本课由 D16 定为 <strong>≥ 80%</strong>。基座正是在 ch09 跑出 14/14（100%）后才正式定版 v1.0（没有 v0.8/v0.9，达标即 1.0）。之所以不定「必须 100%」：<strong>评测分数带噪声</strong>——同一套代码、同一个模型，跑分会因模型随机性上下浮动，把发布标准定在一个有余量的水位上，比指望每次满分更务实。高级篇 ch10/ch11 沿用这道机判防线，但<strong>不再递增版本号</strong>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch09-evals.html#sec-run">ch09 评测与可观测性</a> · <a href="./chapters/ch11-data-analysis.html#sec-run">ch11 方向二：数据分析</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 9. 方向产品化 ============ -->
+          <section class="glossary-group" id="g-grp-direction">
+            <h2>9. 方向产品化</h2>
+
+            <article class="glossary-item" id="g-direction-package" data-alias="方向目录 directions 产品化">
+              <h3 class="g-term">
+                <span class="g-zh">方向包</span>
+                <span class="g-en">direction package</span>
+              </h3>
+              <p class="g-def">把冻结的 v1.0 基座组装成某个特定方向产品所需的那一整套新增物，放在 <code>directions/&lt;name&gt;/</code> 下：若干<a href="#g-direction-extension">方向扩展</a> + 一个<a href="#g-direction-entry">方向入口</a>。全书有两个样本——ch10 的 <code>coding</code>（代码编程专精）与 ch11 的 <code>data-analysis</code>（数据分析），它们是<strong>并列而非接力</strong>：各自的快照里都没有对方的目录，两个包谁也不知道对方存在。正因为零耦合，把它们合并成一份完整成果才只是「把两个目录放在一起」。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-direction-extension" data-alias="方向内扩展 code-search verify-loop project-context data-tools sandbox charts dataset-profile">
+              <h3 class="g-term">
+                <span class="g-zh">方向扩展</span>
+                <span class="g-en">direction extension</span>
+              </h3>
+              <p class="g-def">住在方向包里、只在装载了该方向时才注册的扩展，与七个<strong>基座扩展</strong>（<code>extensions/</code> 下的 file-tools ~ trace）相对。形态上它和普通扩展没有任何区别——同样只用 <a href="#g-extension-api">三个既有注册口</a>，没有为方向新增任何 hook 类型。ch10 有三个（<code>code-search</code>/<code>verify-loop</code>/<code>project-context</code>），ch11 有四个（<code>data-tools</code>/<code>sandbox</code>/<code>charts</code>/<code>dataset-profile</code>）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-direction-entry" data-alias="方向入口 方向专用 main start:coding start:data">
+              <h3 class="g-term">
+                <span class="g-zh">方向入口</span>
+                <span class="g-en">direction entry</span>
+              </h3>
+              <p class="g-def">方向包里那个与根目录通用 <code>main.ts</code> 并列的入口文件，「把基座产品化成一个方向」最终就落在它身上。它<strong>不推翻通用行为，只做三件事</strong>：在通用 <code>buildSystemPrompt()</code> 之上追加方向特化的几节、在基座扩展之上加载方向扩展、给方向日常动作补几条放行规则。还有一个刻意的减法——两个方向入口都<strong>不加载 <code>mcp</code></strong>：装配哪些扩展本身就是一个产品决策。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-design">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-design">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-project-profile" data-alias="project-context 项目上下文 目录树 技术栈 /init CODING.md">
+              <h3 class="g-term">
+                <span class="g-zh">项目画像</span>
+                <span class="g-en">project profile</span>
+              </h3>
+              <p class="g-def">Agent 会话开始时<strong>自己读出来</strong>的项目概况：一棵有界的目录树（限深 3 层、限 200 条）+ <code>package.json</code> 的技术栈与可用脚本，由 ch10 <code>project-context</code> 在 <code>session_start</code> 注入 system prompt。它与 ch04 <a href="#g-project-memory">项目记忆</a>是接力而非替代——一个是 Agent 看出来的、不用人维护且永远最新，一个是人告诉它的长期约定；<code>/init</code> 命令扫库生成 <code>CODING.md</code> 草稿，正是把前者沉淀成后者的入口。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-verify-loop" data-alias="验证回路 run_checks 自我验证 VERIFY_MODE 改完就自查">
+              <h3 class="g-term">
+                <span class="g-zh">验证循环</span>
+                <span class="g-en">verify loop</span>
+              </h3>
+              <p class="g-def">改完代码自己跑一遍校验（typecheck / test / lint）、看到红灯就接着修的机制。难点不在「怎么跑校验」，而在<strong>怎么让模型看到结果</strong>——结果必须进入对话历史，而 <a href="#g-observation-only-hook">after_tool 是纯观测切点</a>、注入不了内容，所以只剩两条路：<strong>路 A｜<code>run_checks</code> 工具</strong>（模型自觉：灵活，但可能偷懒不验，强制力全在 system prompt 那句话上）与<strong>路 B｜<code>before_request</code> hook</strong>（制度强制：改过文件就自动跑、结果作为一条 user 消息注入，模型躲不掉，但可能过度）。ch10 用 <code>VERIFY_MODE=tool|hook|both</code> 把两条路做成可一键切换的教学对照。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-stable-contract" data-alias="稳定契约 接口契约 工具契约 input_schema">
+              <h3 class="g-term">
+                <span class="g-zh">契约稳定</span>
+                <span class="g-en">stable contract</span>
+              </h3>
+              <p class="g-def">一条设计原则的前半句：工具的 <code>input_schema</code> 与返回文本格式是<strong>对模型的契约</strong>，一旦发布就不该改——因为契约是模型学会的「用法」，改它等于让所有已经调好的 prompt 重新适应一遍。ch10 <code>grep</code> 的 <code>文件:行号:命中行</code>、ch11 <code>render_chart</code> 的图表 spec 与返回路径，都是这类不动的契约。后半句见<a href="#g-swappable-engine">引擎可换</a>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-design">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-swappable-engine" data-alias="可替换实现 引擎替换 ripgrep vega-lite DuckDB">
+              <h3 class="g-term">
+                <span class="g-zh">引擎可换</span>
+                <span class="g-en">swappable engine</span>
+              </h3>
+              <p class="g-def">同一条原则的后半句：底层怎么遍历、怎么匹配、怎么渲染全是<strong>实现细节</strong>，收敛在扩展内部的 <code>run</code> 函数里、不外泄到契约。ch10 交付纯 JS 教学版 grep/glob 但把它设计成「引擎可升级」的样子，ch11 一章之内又实证三次（<code>query_data</code>→DuckDB、<code>run_analysis</code>→容器/WASM、<code>render_chart</code>→Vega-Lite）。ripgrep 那道延伸练习的核心结论值得记住：<strong>真正的替换成本在跨平台二进制分发这个工程问题，而不在搜索算法本身。</strong></p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-practice">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-design">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-zero-change-radius" data-alias="零改动 改动半径 只增不改 封闭性">
+              <h3 class="g-term">
+                <span class="g-zh">零改动半径</span>
+                <span class="g-en">zero change radius</span>
+              </h3>
+              <p class="g-def">加一项新能力（或换掉一个引擎）时，被迫改动的既有文件数为零——这是本课衡量扩展架构成色的具体尺子。ch10/ch11 的两道延伸练习就是让你亲手确认这个半径：替换搜索引擎/图表引擎时只动扩展内部那一个函数，<strong>工具契约、内核四文件、其余扩展、system prompt 全部零改动，模型完全无感</strong>。<a href="#g-kernel-freeze">内核冻结</a>能从 ch03 一路守到全书结尾，靠的正是每一章都把改动半径压到零。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-practice">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-design">ch11 方向二：数据分析</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 10. 数据、产物与沙箱 ============ -->
+          <section class="glossary-group" id="g-grp-data">
+            <h2>10. 数据、产物与沙箱</h2>
+
+            <article class="glossary-item" id="g-schema-summary" data-alias="schema 概要 字段摘要 load_csv 数据留在原地">
+              <h3 class="g-term">
+                <span class="g-zh">schema 摘要</span>
+                <span class="g-en">schema summary</span>
+              </h3>
+              <p class="g-def">一张表「长什么样」的结构描述——行数、列名、每列类型、缺失值个数、取值范围、分类列的全部取值——而不是表里的数据。<code>load_csv</code> 返回的正是它：<strong>Agent 处理大数据的办法不是把数据塞给模型，而是把数据留在原地、只把结构和结论送进上下文</strong>。拿到 schema，模型才能提出正确的问题，再用 <code>query_data</code> 或 <code>run_analysis</code> 去取那一小块答案。这与 ch10 的 <code>grep</code>「不返回整个文件、只返回命中行」是同一个思路。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-dataset-profile" data-alias="dataset-profile 数据画像 /data 数据文件清单">
+              <h3 class="g-term">
+                <span class="g-zh">数据集画像</span>
+                <span class="g-en">dataset profile</span>
+              </h3>
+              <p class="g-def">会话一开始自动扫一遍数据目录、注入 system prompt 的那份清单：这里有哪些 CSV、各多少行、有哪些列、各是什么类型——模型开口第一句就知道手上有什么数据，不必先来一轮试探。它与 ch10 的<a href="#g-project-profile">项目画像</a>对称，也共享同一条纪律：<strong>让画像保持廉价，把昂贵的细节留给按需去取</strong>——所以它刻意<em>不给</em>缺失值统计与取值范围（那是 <code>load_csv</code> 的活），只限深 2 层、最多 12 个文件、每个只抽样前 300 行。配套命令是 <code>/data</code>。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-derived-column" data-alias="计算列 派生字段 表达式 销售额">
+              <h3 class="g-term">
+                <span class="g-zh">派生列</span>
+                <span class="g-en">derived column</span>
+              </h3>
+              <p class="g-def">不在原表里、必须由已有列算出来的字段，比如「销售额＝单价 × 件数」。它是 ch11 划分工具分工的那条线：<code>query_data</code> <strong>刻意不支持表达式</strong>（能 <code>sum(quantity)</code>，不能 <code>sum(unit_price * quantity)</code>），凡涉及派生列一律走 <code>run_analysis</code>。理由是给查询引擎加上表达式求值，它就会一路长成一个残缺的 SQL 引擎，而沙箱里本来就有一整个 JavaScript 可用——<strong>能力该长在哪，取决于哪边更擅长</strong>。demo 数据集故意不放「金额」列，正是为了把这个分工逼出来。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-design">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-process-memory" data-alias="进程内存 模块级 Map 数据集注册表 内存不等于上下文">
+              <h3 class="g-term">
+                <span class="g-zh">进程内存</span>
+                <span class="g-en">process memory</span>
+              </h3>
+              <p class="g-def">Harness 进程自己的内存，比如 <code>load_csv</code> 把整张表解析进去的那个模块级数据集注册表。本课特别要求把它与<a href="#g-context-window">模型上下文</a>分清：<strong>进程内存按 GB 算、不要钱、进程退出就没了；上下文按 token 算、有硬窗口、每一轮都要重发一遍</strong>。两层各有各的天花板——ch11 用 8 MB 单文件上限守住前者，用 schema 摘要与查询行数上限守住后者。分不清这两者，就会把「省内存」和「省上下文」当成同一件事。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-sandbox" data-alias="沙箱 run_analysis 隔离 四层约束 child_process">
+              <h3 class="g-term">
+                <span class="g-zh">沙箱</span>
+                <span class="g-en">sandbox</span>
+              </h3>
+              <p class="g-def">执行模型现写的代码时用来兜底的隔离环境。先厘清一个常见误解：<strong>裸跑 <code>child_process</code> 隔离的只是崩溃与超时，不是恶意代码</strong>——普通子进程继承的是和你一样的操作系统权限。ch11 的 <code>run_analysis</code> 因此建立在 <a href="#g-node-permission-model">Node 权限模型</a>之上，四层约束：文件系统白名单、默认禁用 <code>child_process</code>、环境变量白名单、执行超时 <code>SIGKILL</code>。它把 ch06「Agent 自己拦」推进到「运行时来拦」，但边界必须说清——<strong>不覆盖网络</strong>，而且「报告拦截发生过」是尽力而为的（退出码为 0 不等于没被拦）。</p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a> · <a href="./chapters/ch11-data-analysis.html#sec-pitfalls">ch11 常见坑</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-file-artifact" data-alias="产物文件 输出制品 artifact render_chart SVG">
+              <h3 class="g-term">
+                <span class="g-zh">文件制品</span>
+                <span class="g-en">file artifact</span>
+              </h3>
+              <p class="g-def">Agent 产出的、能脱离对话独立打开的文件。ch11 <code>render_chart</code> 接一份图表 spec、<strong>写出一个 <code>.svg</code> 文件并把路径返回给模型</strong>，而不是把图塞回上下文——理由很直接：模型看不了图，人才看图。选 SVG 而非 PNG 也是零依赖约束的结果（SVG 是纯文本，手写即可）。把这件事想清楚会发现它是 Agent 能力版图上很实在的一块：<strong>凡是「人要拿走的东西」——报告、图表、导出数据、生成的配置——都适合走文件而不是走对话。</strong></p>
+              <p class="g-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+          </section>
+
+          <!-- ============ 11. 工程与课程约定 ============ -->
+          <section class="glossary-group" id="g-grp-course">
+            <h2>11. 工程与课程约定</h2>
+
+            <article class="glossary-item" id="g-miniharness" data-alias="框架名 mini harness pi">
+              <h3 class="g-term">
+                <span class="g-zh">miniharness</span>
+                <span class="g-en">miniharness</span>
+              </h3>
+              <p class="g-def">本课要你亲手写出来的那个框架的名字，直扣课程论点——学员写的正是一个 <a href="#g-harness">Harness</a>，而不是一个模型。它的目标形态是<strong>极简内核 + 高扩展性</strong>（对标开源项目 pi agent 的理念）：<a href="#g-kernel">内核</a>只含 agent loop、消息状态、LLMProvider 接口、工具注册与扩展 API 五件事，其余一切皆扩展。版本节奏 v0.0（ch01）→ v0.1 → v0.2（内核冻结）→ v0.3~v0.7 → <strong>v1.0</strong>（ch09 评测达标定版），高级篇不再递增。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-design">ch00 导论：Agent = Model + Harness</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-code-snapshot" data-alias="快照 code/chNN 独立可运行 文档与代码强一致">
+              <h3 class="g-term">
+                <span class="g-zh">代码快照</span>
+                <span class="g-en">code snapshot</span>
+              </h3>
+              <p class="g-def">每一章配的那份<strong>完整可运行</strong>的代码目录（<code>code/chNN-vX.X/</code>），不是补丁、不是增量——每份都能独立 <code>npm install</code> 后跑起来，学员从任意一章都能上手。教程正文里的代码块与快照源码<strong>逐字一致</strong>：你在页面上读到的代码，就是你在本机跑起来的代码。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-goal">ch00 导论</a> · <a href="./chapters/ch01-model-api.html#sec-source">ch01 与模型对话</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-diff-overview" data-alias="diff 一览 diff 教学法 新增行高亮">
+              <h3 class="g-term">
+                <span class="g-zh">本章 diff 一览</span>
+                <span class="g-en">chapter diff overview</span>
+              </h3>
+              <p class="g-def">每章第 4 节开头那张「相对上一版新增/修改了哪些文件」的表，是本课 diff 教学法的入口：既然快照是完整的，正文就只精讲<strong>这一章改了什么</strong>，其余部分交由上一章负责。代码块里的绿色 <code>+</code> 行通常表示相对上一版的新增；在没有「上一版」可比的 ch01，它退化为「本段最值得盯住的关键行」。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-source">ch01 与模型对话</a> · <a href="./chapters/ch03-tools-extensions.html#sec-source">ch03 工具系统与扩展机制</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-zero-runtime-dependency" data-alias="零依赖 零运行时依赖 dependencies 手写">
+              <h3 class="g-term">
+                <span class="g-zh">零运行时依赖</span>
+                <span class="g-en">zero runtime dependency</span>
+              </h3>
+              <p class="g-def">快照 <code>package.json</code> 的 <code>dependencies</code> 为空——内核与全部扩展手写，直接用 Node 内置 <code>fetch</code>、内置模块干活，不引任何 SDK（SDK 会把协议细节藏进黑盒，而本课要让你看见每一个字节）。ch01~ch07 严格成立；<strong>ch08 起有唯一一个计划内例外</strong>：官方 <code>@modelcontextprotocol/sdk</code>（D21）。此后 ch09~ch11 新增的一切——trace、CSV 解析、沙箱、SVG 图表——都没有再加过依赖，这条叙事贯穿到全书结尾。</p>
+              <p class="g-src">出处：<a href="./chapters/ch01-model-api.html#sec-design">ch01 与模型对话</a> · <a href="./chapters/ch08-mcp.html#sec-design">ch08 MCP 与外部集成</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-additive-only" data-alias="只增不改 产品化姿态 零内核改动">
+              <h3 class="g-term">
+                <span class="g-zh">只增不改</span>
+                <span class="g-en">additive-only</span>
+              </h3>
+              <p class="g-def">高级篇每一章的固定动作：拿冻结的 v1.0 基座组装成一个方向产品时，<strong>不推翻通用行为，只在它之上叠加方向特化</strong>——内核一行不动、七个基座扩展一行不动，新增的一切集中在一个新目录里。它是<a href="#g-zero-change-radius">零改动半径</a>在章级别的说法，也是「产品化的门槛比重写一个框架低得多」这个结论的操作化。</p>
+              <p class="g-src">出处：<a href="./chapters/ch10-coding.html#sec-concept">ch10 方向一：代码编程专精</a> · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a></p>
+            </article>
+
+            <article class="glossary-item" id="g-prerequisite" data-alias="先修 前置要求 Node 20+ 学员画像">
+              <h3 class="g-term">
+                <span class="g-zh">先修</span>
+                <span class="g-en">prerequisites</span>
+              </h3>
+              <p class="g-def">开始本课前需要具备的条件：一年以上编程经验、JS 基础（Promise / async-await / ES 模块）、命令行基础、<strong>Node.js 20+</strong>，外加至少一个平台的模型 API key；<strong>零 AI 背景即可</strong>，TypeScript 只需能读懂类型标注（ch00 附《TS 速览》十分钟补齐）。全课费用量级为国产低价模型约 ¥20~¥100 / Anthropic 中低档约 $5~$30。注意 ch11 的沙箱是<strong>局部</strong>的例外，需要 Node 22.13+，课程整体先修不因此改变。</p>
+              <p class="g-src">出处：<a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a> · <a href="./chapters/ch11-data-analysis.html#sec-run">ch11 方向二：数据分析</a></p>
+            </article>
+
+          </section>
+
+        </div>
+
+        <h2 id="g-more">继续查阅</h2>
+        <div data-resource-cards="others"><!-- 其余资源页入口由 assets/js/main.js 生成 --></div>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+          <p>本页兼作全书术语的权威依据，词条释义以各章正文为准</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="./assets/js/main.js"></script>
+  <script src="./assets/js/assistant.js"></script>
+</body>
+</html>

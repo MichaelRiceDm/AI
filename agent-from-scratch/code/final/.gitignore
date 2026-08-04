@@ -1,0 +1,4 @@
+node_modules/
+.trace/
+evals/.runs/
+.analysis/

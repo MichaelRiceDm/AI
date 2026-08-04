@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>水墨丹青 · 我的房间</title>
+<style>
+  :root{--ink:#26221c;--soft:#4a443a;--seal:#b03a2e;--paper:#f2ecdc}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--paper);color:var(--ink);font-family:"KaiTi","STKaiti","楷体","Songti SC",serif;min-height:100vh;background-image:radial-gradient(rgba(80,70,40,.07) 1px,transparent 1px),radial-gradient(rgba(80,70,40,.05) 1px,transparent 1px);background-size:7px 7px,13px 13px}
+  .mountains{position:fixed;left:0;right:0;bottom:0;height:180px;opacity:.16;pointer-events:none;background:linear-gradient(160deg,transparent 30%,rgba(60,55,40,.5));clip-path:polygon(0 100%,0 55%,12% 40%,24% 55%,38% 30%,52% 52%,66% 26%,80% 48%,90% 34%,100% 50%,100% 100%)}
+  img.ico{width:100%;height:100%;object-fit:contain;filter:grayscale(1) brightness(.75) sepia(.25)}
+  .wrap{max-width:900px;margin:0 auto;padding:40px 30px 64px;position:relative}
+
+  /* 唤醒：墨晕开卷 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--paper);transition:opacity .9s,visibility .9s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-ink{text-align:center}
+  .wake-blot{width:130px;height:130px;margin:0 auto 26px;position:relative;border-radius:50% 45% 55% 40%/50% 60% 40% 50%;background:radial-gradient(circle at 40% 35%,#3a342b,#1d1a15 70%);animation:blotIn 1s ease both}
+  @keyframes blotIn{from{transform:scale(.3) rotate(30deg);opacity:0}to{transform:none;opacity:1}}
+  .wake-title{font-size:44px;font-weight:900;letter-spacing:16px}
+  .wake-title .dot{display:inline-block;width:10px;height:10px;background:var(--seal);border-radius:50%;margin:0 4px}
+  .wake-sub{margin-top:12px;font-size:13px;letter-spacing:8px;color:var(--soft)}
+  #wakeBtn{margin-top:34px;background:none;border:1.5px solid var(--ink);font-family:inherit;font-size:15px;letter-spacing:6px;padding:12px 44px;cursor:pointer;color:var(--ink);transition:all .3s}
+  #wakeBtn:hover{background:var(--ink);color:var(--paper)}
+
+  header{text-align:center;margin-bottom:20px;position:relative}
+  header h1{font-size:32px;font-weight:900;letter-spacing:14px}
+  header h1 .dot{display:inline-block;width:9px;height:9px;background:var(--seal);border-radius:50%;margin:0 4px}
+  .seal{position:absolute;right:8px;top:0;width:40px;height:40px;background:var(--seal);color:var(--paper);display:grid;place-items:center;font-size:17px;transform:rotate(6deg);box-shadow:inset 0 0 0 2px rgba(242,236,220,.5)}
+  .resident{display:flex;align-items:center;justify-content:space-between;border-bottom:1.5px solid var(--ink);padding:12px 2px;margin-bottom:24px;font-size:13px;color:var(--soft);flex-wrap:wrap;gap:8px}
+  .resident .w-temp{font-size:22px;font-weight:900;color:var(--ink)}
+  .resident .r-text b{color:var(--seal)}
+  .poem{text-align:center;font-size:13px;letter-spacing:5px;color:var(--soft);margin-bottom:20px}
+  .poem b{color:var(--seal)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px}
+  .tile{position:relative;border-bottom:1px solid rgba(60,55,40,.25);padding:18px 6px 14px;text-align:center;cursor:pointer;transition:background .25s}
+  .tile::before{content:"";position:absolute;left:6px;top:16px;bottom:14px;width:2px;background:linear-gradient(180deg,transparent,var(--ink) 25%,var(--ink) 75%,transparent);opacity:.3}
+  .tile:hover{background:rgba(176,58,46,.05)}
+  .tile .no{position:absolute;right:10px;top:12px;font-size:20px;color:rgba(60,55,40,.16);font-weight:900}
+  .tile .ic{width:38px;height:38px;margin:0 auto 10px}
+  .tile .t-name{font-size:16px;font-weight:900;letter-spacing:2px}
+  .tile .t-desc{margin-top:6px;font-size:11px;color:var(--soft);letter-spacing:1px}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:12px;right:34px;background:none;border:1px solid rgba(60,55,40,.35);color:var(--soft);font-size:10px;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity .15s;font-family:inherit}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .5s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:2px solid var(--ink);padding-bottom:10px}
+  .page-head h2{font-size:24px;font-weight:900;letter-spacing:4px}
+  .back{border:1px solid var(--ink);background:none;font-family:inherit;font-size:14px;letter-spacing:3px;padding:8px 20px;cursor:pointer}
+  .back:hover{background:var(--ink);color:var(--paper)}
+  .amount{font-size:40px;font-weight:900}
+  .amount small{font-size:12px;color:var(--soft);margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(60,55,40,.18);font-size:14px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:12px;letter-spacing:4px;color:var(--seal);margin-bottom:10px}
+  .note{margin-top:14px;font-size:12.5px;color:var(--soft)}
+  footer{margin-top:46px;text-align:center;font-size:12px;letter-spacing:5px;color:var(--soft)}
+  footer .seal-f{display:inline-block;width:30px;height:30px;background:var(--seal);color:var(--paper);font-size:14px;line-height:30px;text-align:center;margin-left:8px;transform:rotate(-6deg)}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="mountains"></div>
+<div class="wrap">
+  <div id="wake">
+    <div class="wake-ink">
+      <div class="wake-blot"></div>
+      <div class="wake-title">墨<span class="dot"></span>间<span class="dot"></span>闻</div>
+      <div class="wake-sub">水 墨 丹 青 · 器 物 有 灵</div>
+      <br><button id="wakeBtn">展 卷</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><h1>墨<span class="dot"></span>间<span class="dot"></span>闻</h1><div class="seal">印</div></header>
+    <section class="resident"><span class="w-temp">26°</span><span>上海 · 多云</span><span class="r-text">记录第 <b>12</b> 日</span></section>
+    <div class="poem">「 <b id="dl"></b> 」· 万物皆可入画</div>
+    <section class="plugins" id="tiles"></section>
+    <footer>水墨丹青 · 主题 18 <span class="seal-f">印</span><br><br><a href="index.html">← 返回总览</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">账本</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="section-title">本月支出</div>
+    <div class="amount">¥2,340<small>↓8%</small></div>
+    <div class="row"><span>餐饮</span><b>¥823</b></div>
+    <div class="row"><span>交通</span><b>¥310</b></div>
+    <div class="row"><span>娱乐</span><b>¥486</b></div>
+    <div class="note">存钱罐又沉了一点。</div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"账本",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"修身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"庭园",i:"../../../Asset/openmoji/seedling.svg",d:"12 日",s:true},{id:"game",n:"游艺",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map((p,i)=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘</button><span class="no">${["壹","贰","叁","肆","伍"][i]}</span><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .9s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+这是 miniharness 第 08 章 MCP 演示用的安全示例目录。
+
+MCP filesystem server 只被授权访问这一个目录（mcp-sandbox/），不会碰到本项目
+其他文件、也不会碰到系统的其他任何路径——这是运行本章演示前你应当理解的边界。
+
+你可以让模型通过 MCP 工具（例如 mcp__filesystem__read_text_file、
+mcp__filesystem__list_directory）读取本目录下的文件，或者新建一个文件试试看。

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>漫画冲击 · 我的房间</title>
+<style>
+  :root{--ink:#111;--paper:#fff9e8;--red:#ff4757;--yellow:#ffd93b;--blue:#2a6de0}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--paper);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC",sans-serif;min-height:100vh}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:34px 18px 56px}
+
+  /* 唤醒：漫画格爆炸 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--paper);transition:opacity .3s,visibility .3s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-inner{text-align:center;position:relative}
+  .boom{font-size:64px;font-weight:900;color:var(--red);-webkit-text-stroke:2px var(--ink);transform:rotate(-8deg);animation:pop .5s cubic-bezier(.2,2,.4,1) both}
+  @keyframes pop{from{transform:rotate(-8deg) scale(0)}to{transform:rotate(-8deg) scale(1)}}
+  .wake-title{display:inline-block;font-size:34px;font-weight:900;color:var(--yellow);-webkit-text-stroke:2px var(--ink);paint-order:stroke fill;text-shadow:4px 4px 0 var(--ink);transform:rotate(-1.5deg);margin-top:10px}
+  .wake-bubble{display:inline-block;background:#fff;border:3px solid var(--ink);border-radius:20px;padding:9px 22px;margin-top:22px;font-size:14px;font-weight:700;position:relative}
+  .wake-bubble::after{content:"";position:absolute;left:50%;bottom:-13px;transform:translateX(-50%);border:8px solid transparent;border-top:11px solid var(--ink)}
+  #wakeBtn{margin-top:34px;background:var(--yellow);border:3px solid var(--ink);font-weight:900;font-size:15px;padding:12px 34px;cursor:pointer;transform:rotate(1deg);box-shadow:5px 5px 0 var(--ink);transition:all .12s}
+  #wakeBtn:hover{transform:rotate(0) scale(1.05)}
+
+  header{margin-bottom:22px}
+  .hello h1{font-size:28px;font-weight:900}
+  .hello h1 span{background:var(--yellow);padding:0 6px}
+  .hello .sub{margin-top:6px;font-size:12px;color:#8a7f6e;font-weight:700}
+  .resident{display:flex;align-items:center;gap:14px;margin-bottom:26px;background:#fff;border:3px solid var(--ink);border-radius:8px 22px 10px 18px;padding:13px 16px;font-size:12.5px;font-weight:700;box-shadow:5px 5px 0 rgba(17,17,17,.18)}
+  .resident .w-temp{font-size:21px;font-weight:900;color:var(--red)}
+  .resident .r-text{flex:1;text-align:right;color:#6f675a}
+  .resident .r-text b{color:var(--blue)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:20px}
+  .tile{position:relative;background:#fff;border:3px solid var(--ink);border-radius:6px 20px 8px 16px;padding:20px 12px 16px;text-align:center;cursor:pointer;box-shadow:5px 5px 0 rgba(17,17,17,.18);transition:all .15s}
+  .tile:nth-child(odd){transform:rotate(-.4deg)}.tile:nth-child(even){transform:rotate(.4deg)}
+  .tile:hover{transform:rotate(0) scale(1.03)}
+  .tile .ic{width:42px;height:42px;margin:0 auto 10px}
+  .tile .t-name{font-size:14.5px;font-weight:900}
+  .tile .t-name::before{content:"★ ";color:var(--red)}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;font-weight:700;color:#8a7f6e}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:7px;right:7px;background:var(--red);border:2px solid var(--ink);color:#fff;font-size:10px;font-weight:900;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{background:#999;text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .2s ease}
+  @keyframes fadeIn{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .page-head h2{font-size:22px;font-weight:900}
+  .back{background:var(--blue);border:3px solid var(--ink);color:#fff;font-weight:900;font-size:12px;padding:8px 18px;cursor:pointer;box-shadow:3px 3px 0 var(--ink)}
+  .back:hover{background:var(--red)}
+  .card{background:#fff;border:3px solid var(--ink);border-radius:6px 22px 8px 18px;padding:18px;box-shadow:5px 5px 0 rgba(17,17,17,.18)}
+  .amount{font-size:34px;font-weight:900}
+  .amount small{font-size:12px;color:#8a7f6e;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:2px dashed #bbb;font-size:13px;font-weight:700}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;letter-spacing:2px;color:var(--red);font-weight:900;margin-bottom:9px}
+  .note{margin-top:13px;font-size:12px;font-weight:700;color:#8a7f6e}
+  footer{margin-top:40px;text-align:center;font-size:11px;font-weight:900;color:#8a7f6e}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="wake">
+    <div class="wake-inner">
+      <div class="boom">POW!</div>
+      <div class="wake-title">MY ROOM</div>
+      <div class="wake-bubble">今天也要元气满满！</div>
+      <br><button id="wakeBtn">开始吧！</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><div><h1><span id="g">早上好!</span></h1><div class="sub" id="dl"></div></div></header>
+    <section class="resident"><span class="w-temp">26°</span><span>上海·多云</span><span class="r-text">记录第 <b>12</b> 天，继续保持！</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>漫画冲击 · 主题 08 &nbsp;|&nbsp; <a href="index.html">← 返回</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">S</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .4s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好")+"!";document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

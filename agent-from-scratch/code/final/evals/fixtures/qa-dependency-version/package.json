@@ -1,0 +1,8 @@
+{
+  "name": "sample-consumer",
+  "version": "0.1.0",
+  "description": "评测任务用的最小示例项目",
+  "dependencies": {
+    "left-pad": "1.3.0"
+  }
+}

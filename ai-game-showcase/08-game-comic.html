@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>漫画冲击 · AI×游戏</title>
+<style>
+  :root { --ink:#111; --paper:#fff9e8; --red:#ff4757; --yellow:#ffd93b; --blue:#2a6de0; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--paper); color:var(--ink); font-family:"Microsoft YaHei","PingFang SC",sans-serif; min-height:100vh; }
+  .wrap { max-width:1020px; margin:0 auto; padding:40px 18px 76px; }
+  header { text-align:center; position:relative; margin-bottom:36px; }
+  .masthead { display:inline-block; font-size:52px; font-weight:900; letter-spacing:2px; color:var(--yellow); -webkit-text-stroke:3px var(--ink); paint-order:stroke fill; transform:rotate(-2deg); text-shadow:6px 6px 0 var(--ink); }
+  .boom { position:absolute; top:-6px; right:2%; font-size:48px; font-weight:900; color:var(--red); transform:rotate(14deg); -webkit-text-stroke:2px var(--ink); }
+  .zap { position:absolute; bottom:-10px; left:2%; font-size:28px; font-weight:900; color:var(--blue); transform:rotate(-12deg); -webkit-text-stroke:1.5px var(--ink); }
+  .tabs { display:flex; justify-content:center; gap:10px; margin-top:26px; flex-wrap:wrap; }
+  .tab { background:#fff; border:3px solid var(--ink); font-weight:900; font-size:13px; padding:8px 18px; cursor:pointer; transform:rotate(-1deg); box-shadow:4px 4px 0 rgba(17,17,17,.25); transition:all .12s; }
+  .tab:nth-child(2){ transform:rotate(1deg); } .tab:nth-child(3){ transform:rotate(-1.5deg); } .tab:nth-child(4){ transform:rotate(1.5deg); }
+  .tab:hover { transform:rotate(0) scale(1.05); }
+  .tab.active { background:var(--yellow); box-shadow:6px 6px 0 var(--ink); }
+  .speaker { display:inline-block; background:#fff; border:3px solid var(--ink); border-radius:20px; padding:9px 20px; margin-bottom:20px; font-size:14px; font-weight:700; position:relative; }
+  .speaker::after { content:""; position:absolute; left:50%; bottom:-14px; transform:translateX(-50%); border:8px solid transparent; border-top:11px solid var(--ink); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+  @media(max-width:760px){ .grid{grid-template-columns:1fr} }
+  .comic-panel { background:#fff; border:4px solid var(--ink); padding:18px 18px 14px; position:relative; box-shadow:8px 8px 0 rgba(17,17,17,.18); transition:transform .16s; }
+  .comic-panel:nth-child(odd){ transform:rotate(-.5deg); } .comic-panel:nth-child(even){ transform:rotate(.5deg); }
+  .comic-panel:hover { transform:rotate(0) scale(1.015); z-index:2; }
+  .comic-panel .stamp { position:absolute; top:-13px; right:14px; background:var(--red); color:#fff; border:3px solid var(--ink); padding:3px 12px; font-size:12px; font-weight:900; transform:rotate(6deg); }
+  .comic-panel h2 { font-size:16.5px; font-weight:900; line-height:1.55; }
+  .comic-panel h2 span { background:var(--yellow); padding:0 5px; }
+  .comic-panel p { margin-top:9px; font-size:13px; line-height:1.85; }
+  .sound { display:inline-block; margin:8px 0 0; font-size:20px; font-weight:900; color:var(--red); transform:rotate(-6deg); -webkit-text-stroke:1px var(--ink); }
+  .meta { display:flex; justify-content:space-between; margin-top:11px; font-size:11px; font-weight:700; border-top:2px dashed #bbb; padding-top:8px; }
+  .meta .src { background:var(--blue); color:#fff; padding:2px 10px; border:2px solid var(--ink); }
+  footer { text-align:center; margin-top:48px; font-size:13px; font-weight:700; }
+  footer a { color:var(--ink); text-decoration:underline dashed; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="boom">POW!</div><div class="zap">ZAP!</div>
+    <div class="masthead">COMIC FEED</div>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+  </header>
+  <div style="text-align:center"><span class="speaker" id="speaker">今日份「AI×游戏」大事记！</span></div>
+  <div class="grid" id="feed"></div>
+  <footer>漫画冲击 · 风格 08 / 20 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const speaker = document.getElementById("speaker");
+const SOUNDS = ["BAM!","WHAM!","KAPOW!","ZOOM!","VROOM!","CRASH!","BOOM!","SHAZAM!"];
+
+function render(items, key){
+  feedEl.innerHTML = items.map((it,i) => `
+    <article class="comic-panel">
+      <span class="stamp">${CAT_CN[key]}</span>
+      <h2><span>${e(it.t)}</span></h2><p>${e(it.d || "")}</p>
+      <span class="sound">${SOUNDS[i % SOUNDS.length]}</span>
+      <div class="meta"><span class="src">${e(it.s || "DAILY")}</span><span>${e(it.tm || "")}</span></div>
+    </article>`).join("");
+  speaker.textContent = live ? "LIVE！实时抓取中！" : "今日份「AI×游戏」大事记！";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

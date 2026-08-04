@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>全息 HUD · AI×游戏</title>
+<style>
+  :root { --h:#4df3ff; --hd:rgba(77,243,255,.45); }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#02070f; color:var(--h); font-family:"Microsoft YaHei",sans-serif; min-height:100vh; overflow-x:hidden; }
+  .bg-grid { position:fixed; inset:0; opacity:.35; pointer-events:none; background-image:linear-gradient(rgba(77,243,255,.10) 1px, transparent 1px), linear-gradient(90deg, rgba(77,243,255,.10) 1px, transparent 1px); background-size:60px 60px; transform:perspective(600px) rotateX(55deg) translateY(-20%); transform-origin:top; mask-image:linear-gradient(transparent, black 40%, black); -webkit-mask-image:linear-gradient(transparent, black 40%, black); }
+  .corner { position:fixed; width:42px; height:42px; border:2px solid var(--hd); z-index:10; pointer-events:none; }
+  .c1{top:16px;left:16px;border-right:none;border-bottom:none} .c2{top:16px;right:16px;border-left:none;border-bottom:none} .c3{bottom:16px;left:16px;border-right:none;border-top:none} .c4{bottom:16px;right:16px;border-left:none;border-top:none}
+  .wrap { position:relative; max-width:1080px; margin:0 auto; padding:52px 22px 76px; }
+  header { margin-bottom:30px; }
+  .title-block { position:relative; padding-left:22px; }
+  .title-block::before { content:""; position:absolute; left:0; top:4px; bottom:4px; width:4px; background:var(--h); box-shadow:0 0 14px var(--h); }
+  h1 { font-size:34px; font-weight:700; letter-spacing:7px; text-shadow:0 0 22px rgba(77,243,255,.7); }
+  .tagline { margin-top:9px; font-size:12px; letter-spacing:3px; color:var(--hd); }
+  .tabs { display:flex; gap:8px; margin-top:22px; flex-wrap:wrap; }
+  .tab { background:rgba(77,243,255,.05); border:1px solid rgba(77,243,255,.35); color:var(--hd); padding:8px 18px; font-size:12.5px; letter-spacing:2px; cursor:pointer; font-family:Consolas,monospace; clip-path:polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); transition:all .15s; }
+  .tab:hover { background:rgba(77,243,255,.14); color:var(--h); }
+  .tab.active { background:var(--h); color:#021018; font-weight:700; box-shadow:0 0 18px rgba(77,243,255,.6); }
+  .hud-panel { position:relative; border:1px solid rgba(77,243,255,.3); background:linear-gradient(160deg, rgba(77,243,255,.05), rgba(0,0,0,.25)); padding:24px; }
+  .hud-panel::before,.hud-panel::after { content:""; position:absolute; width:18px; height:18px; border:2px solid var(--h); }
+  .hud-panel::before { top:-2px; left:-2px; border-right:none; border-bottom:none; }
+  .hud-panel::after { bottom:-2px; right:-2px; border-left:none; border-top:none; }
+  .panel-head { display:flex; justify-content:space-between; align-items:center; padding-bottom:11px; border-bottom:1px dashed rgba(77,243,255,.25); margin-bottom:4px; font-family:Consolas,monospace; font-size:12px; letter-spacing:2px; }
+  .scanline { position:absolute; left:0; right:0; height:2px; background:linear-gradient(90deg, transparent, rgba(77,243,255,.7), transparent); animation:sweep 3.4s linear infinite; pointer-events:none; }
+  @keyframes sweep { 0%{top:6%} 100%{top:94%} }
+  .item { position:relative; padding:15px 4px 13px 24px; border-bottom:1px solid rgba(77,243,255,.12); display:grid; grid-template-columns:50px 1fr; gap:14px; }
+  .item:last-child { border-bottom:none; }
+  .item .seq { font-family:Consolas,monospace; font-size:22px; color:rgba(77,243,255,.5); text-shadow:0 0 12px rgba(77,243,255,.35); }
+  .item h2 { font-size:15.5px; font-weight:600; letter-spacing:.5px; }
+  .item p { margin-top:6px; font-size:12.5px; color:var(--hd); line-height:1.7; }
+  .item .meta { margin-top:9px; font-family:Consolas,monospace; font-size:11px; color:rgba(77,243,255,.55); display:flex; gap:18px; }
+  .live-tag { display:inline-block; border:1px solid var(--h); color:var(--h); padding:2px 10px; font-size:11px; letter-spacing:2px; font-family:Consolas,monospace; animation:blinkTxt 1.6s infinite; }
+  @keyframes blinkTxt { 50%{opacity:.45} }
+  footer { text-align:center; margin-top:44px; font-family:Consolas,monospace; font-size:12px; color:var(--hd); }
+  footer a { color:var(--h); text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>HUD // AI×GAME</h1>
+      <p class="tagline">TACTICAL INFORMATION DISPLAY · 全分类情报面板</p>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+  </header>
+  <section class="hud-panel">
+    <div class="scanline"></div>
+    <div class="panel-head"><span>◤ SECTOR-<span id="sector">01</span> · <span id="catLabel">AI 资讯</span> ◢</span><span id="liveTag"></span></div>
+    <div id="feed"></div>
+  </section>
+  <footer>HOLOGRAPHIC HUD · 风格 03 / 20 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveTag = document.getElementById("liveTag");
+const sector = document.getElementById("sector");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  sector.textContent = { ai:"01", game:"02", idea:"03", news:"04" }[key];
+  feedEl.innerHTML = items.map((it,i) => `
+    <article class="item">
+      <div class="seq">${String(i+1).padStart(2,"0")}</div>
+      <div><h2>${e(it.t)}</h2><p>${e(it.d || "")}</p>
+      <div class="meta"><span>SRC: ${e(it.s || "UNKNOWN")}</span><span>${e(it.tm || "--")}</span></div></div>
+    </article>`).join("");
+  liveTag.textContent = live ? "LIVE" : "BUILT-IN";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

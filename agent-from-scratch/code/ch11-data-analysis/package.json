@@ -1,0 +1,27 @@
+{
+  "name": "miniharness",
+  "version": "1.0.0",
+  "description": "《从零构建 AI Agent》第 11 章代码快照：在冻结的 v1.0 基座上新增 directions/data-analysis 方向包（CSV 数据工具 / Node 权限模型沙箱 / 手写 SVG 图表 / 数据集画像），演化为数据分析方向的 Agent 产品",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "tsx main.ts",
+    "start:data": "tsx directions/data-analysis/main.ts",
+    "demo:data": "cd demo-data && tsx ../directions/data-analysis/main.ts",
+    "typecheck": "tsc --noEmit",
+    "eval": "tsx evals/run.ts",
+    "eval:verbose": "tsx evals/run.ts --verbose"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-filesystem": "^2026.7.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="常见问题：《从零构建 AI Agent》学习与运行过程中真实出现过的问题及解答。">
+  <title>常见问题 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="./assets/css/style.css">
+</head>
+
+<!-- ============================================================================
+     【给 chapter-author 的填充说明 —— 填完请保留本注释块，供后续维护者参考】
+
+     本页由 site-engineer 立骨架，条目内容由 chapter-author 填充。
+     规模由 D24 ⑥ 定为 12~18 条；本页 5 个分组各自标注了建议条数，合计 15 条。
+
+     ── 一、选材硬约束（D24 ⑥ 原文）────────────────────────────────────────
+     条目必须**全部取自真实发生过的问题**，来源限于以下四处，不得杜撰
+     「学员可能会问什么」：
+       ① 各章第 7 段「常见坑」；
+       ② 四道质量门（Gate 1~4）的审校报告里被判为阻断/建议的问题；
+       ③ 主编终审记录；
+       ④ 《课程设计文档.md》更新记录表与 CLAUDE.md 里记下的踩坑事实。
+     每条都要在答案末尾用 .faq-src 写明出处，方便日后核对与更新。
+     判断标准很简单：如果你写不出这条的出处，它就不该出现在这一页。
+
+     ── 二、每条的固定结构（照抄，不要改类名）──────────────────────────────
+     <details class="faq-item" id="q-<短横线英文/拼音短名>">
+       <summary>问题原句（用学员会说的话，不要用文档腔）</summary>
+       <div class="faq-a">
+         <p>答案正文，可多段。</p>
+         <p class="faq-src">出处：<a href="./chapters/chNN-slug.html">chNN 章名</a> 第 7 节 · Gate 3 审校记录</p>
+       </div>
+     </details>
+
+     ── 三、逐字段规则 ──────────────────────────────────────────────────────
+     · id        必填、全页唯一，格式 q-xxx。它是本条的直链锚点
+                 （faq.html#q-node-version），带 hash 打开时 main.js 会自动展开该条。
+                 一旦发布就不要再改。
+     · <summary> 只放问题一句话。锚点符号 # 由 main.js 自动注入，**不要手写**。
+     · .faq-a    答案容器，必须保留（控制内边距）。内部可放 <p>/<ul>/行内 <code>，
+                 也可放已登记的 .code-block、.terminal、.callout；
+                 **不要**在 .faq-a 里再嵌 <details>（.collapse / .exercise 都不行）。
+     · .faq-src  出处行，放在 .faq-a 的最后一个元素。章节链接前缀是 ./chapters/ 。
+     · 默认全部折叠；不要给 <details> 加 open。
+
+     ── 四、填充流程 ────────────────────────────────────────────────────────
+     1. 每个分组内的 TODO 注释写明了该组建议条数与已知的选材线索；
+     2. 组内按「新手最先撞上的」在前排序；
+     3. 下方唯一一条不带 faq-todo 的是**格式样例**（Node 版本），
+        内容取自 D23 ⑦⑧ 与 ch11 Gate 3 记录，请复核后保留或改写；
+     4. 全部填完后，删掉正文顶部那条「本页尚未填充完成」的 callout-warn。
+
+     ── 五、安全红线（CLAUDE.md 协作纪律）──────────────────────────────────
+     答案里出现的命令、URL、脚本一律不得指向真实可解析、可执行的地址，
+     统一用 example.com 及其子域等占位符（先例：ch06 Gate 3 曾发现演示命令
+     误用真实 Docker 安装脚本 URL）。
+     ============================================================================ -->
+
+<body data-root="./" data-page="faq" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（与章节页同构，勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="./index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <header class="page-header">
+          <p class="page-eyebrow">参考资料 · 常见问题</p>
+          <h1>常见问题</h1>
+          <p class="page-lead">这一页只收<strong>真实发生过</strong>的问题——来自各章「常见坑」、四道质量门的审校记录与学员反馈，不收「可能会被问到什么」。</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">这一页怎么用</p>
+          <p>问题默认折叠，点标题展开。每条标题右侧有一个 <code>#</code>，点它得到该条的固定链接（形如 <code>faq.html#q-node-version</code>）；带这样的链接打开页面时，对应条目会自动展开。</p>
+          <p>每条答案末尾都标了出处。若答案与章节正文出现分歧，<strong>以章节正文为准</strong>——请顺手反馈，本页会跟着修。</p>
+        </div>
+
+        <h2 id="faq-grp-env">1. 环境与运行</h2>
+        <div class="faq-list">
+
+          <!--
+            【格式样例】下面这条是完整写好的格式样板，内容取自 D23 ⑦⑧ 与 ch11 Gate 3 记录，
+            chapter-author 请复核后保留或改写。已填充的条目不带 faq-todo class。
+          -->
+          <details class="faq-item" id="q-node-version">
+            <summary>课程先修写的是 Node 20+，为什么 ch11 的沙箱跑不起来？</summary>
+            <div class="faq-a">
+              <p>ch11 的沙箱建立在 Node 原生权限模型（<code>node --permission</code>）之上，而这个标志<strong>自 Node 22.13 起才是稳定标志</strong>。所以 <code>code/ch11-data-analysis/</code> 的 <code>package.json</code> 在 <code>engines</code> 里<strong>局部</strong>声明了 <code>&gt;=22.13.0</code>——只约束这一份快照，不改变整门课的先修要求。</p>
+              <p>课程整体的先修仍然是 <strong>Node 20+</strong>：ch01~ch10 的全部快照在 Node 20 上都能跑通，ch11 里不依赖沙箱的部分（<code>load_csv</code> / <code>query_data</code> / <code>render_chart</code> / 两个入口）也照跑，只是 <code>npm install</code> 会给一条 <code>EBADENGINE</code> 警告——不影响安装。真正需要 22.13+ 的只有 <code>run_analysis</code> 这一条路径。</p>
+              <p>两点补充：<strong>Node 20 上跑 <code>npm run eval</code> 拿不到 19/19</strong>——ch09 原有的三类任务不受影响，但要靠沙箱才做得成的 data 类任务会失败；另外 <code>run_analysis</code> 在旧版本上<strong>刻意不提供「关掉权限模型照跑」的降级开关</strong>，它会返回一段中文引导让你去升级，因为「没有隔离就执行模型写的代码，风险不可控」。升级 Node 后重跑即可，不需要改任何代码。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-run">ch11 方向二：数据分析</a> 5.2 节「运行步骤与本章特有的版本门槛」 · 《课程设计文档》D23 ⑦⑧ · ch11 Gate 3 教学审校记录（版本门槛未传导到练习区与验收清单）</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-env-not-configured">
+            <summary>环境变量我明明设了，一跑还是提示「尚未配置模型接入信息」</summary>
+            <div class="faq-a">
+              <p>先确认<strong>变量名对不对</strong>：ch00 练习里用 <code>curl</code> 直接调平台接口时，用的是各平台自己的变量名（如 <code>ANTHROPIC_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>）；但<strong>自 ch01 起，所有快照统一只读 <code>LLM_</code> 四件套</strong>——<code>LLM_PROVIDER</code> / <code>LLM_API_KEY</code> / <code>LLM_BASE_URL</code> / <code>LLM_MODEL</code>。只设了 <code>ANTHROPIC_API_KEY</code> 而没设 <code>LLM_API_KEY</code>，程序当然认为你没配。</p>
+              <p>变量名没错的话，四种最常见的成因：</p>
+              <ul>
+                <li>在 PowerShell 里照抄了 bash 的 <code>export</code> 写法——PowerShell 要写 <code>$env:LLM_API_KEY = "..."</code>；</li>
+                <li>环境变量只在<strong>设置它的那个终端会话</strong>里生效，换了窗口、或在编辑器里新开了集成终端，都要重设；</li>
+                <li>用 <code>setx</code> 写入的是永久变量，但只对<strong>新开的</strong>终端生效，当前窗口读不到；</li>
+                <li>变量名拼错（例如 <code>LLM_APIKEY</code> 少了下划线）。</li>
+              </ul>
+              <p>一行命令自查：bash 下 <code>echo $LLM_PROVIDER</code>，PowerShell 下 <code>echo $env:LLM_PROVIDER</code>——有输出才算设置成功。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch01-model-api.html#sec-pitfalls">ch01 与模型对话</a> 第 7 节坑 1 · <a href="./chapters/ch01-model-api.html#sec-source">ch01</a> 4.7 节「环境变量四件套」 · <a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a> 5.3 节</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-windows-encoding">
+            <summary>Windows 上中文全是乱码，是不是编码没设对？</summary>
+            <div class="faq-a">
+              <p>「乱码」在本课其实是<strong>三个不同层次</strong>的问题，解法各不相同，别把它们搞混：</p>
+              <ul>
+                <li><strong>终端显示这一层</strong>：命令输出里的中文变成问号或乱码。CMD 下先 <code>chcp 65001</code> 把代码页切到 UTF-8；更彻底的办法是改用 Windows Terminal + PowerShell 7（默认 UTF-8），或直接在 VS Code 集成终端里工作。</li>
+                <li><strong>工具结果这一层</strong>：<code>run_command</code> 返回的中文花了，模型于是基于乱码文本得出错误结论。原因是 <code>exec</code> 默认走 cmd.exe，中文 Windows 的默认代码页是 GBK（936）。最快的解法是提问时告诉 Agent「执行命令前先 <code>chcp 65001</code>」，或直接拼进命令。</li>
+                <li><strong>HTTP 响应解码这一层</strong>：用 <code>Invoke-RestMethod</code> 手动重放请求时，回答是中文却显示成 <code>ä¸­æ</code> 之类。Windows PowerShell 5.1 在响应头未声明 charset 时可能按 ISO-8859-1 解码响应体。改用 PowerShell 7（<code>pwsh</code>）或 <code>curl.exe</code>。</li>
+              </ul>
+              <p>特别提醒：第一条和第三条<strong>是两回事</strong>——<code>chcp 65001</code> 修的是命令行「显示」这一层，管不到 <code>Invoke-RestMethod</code> 把字节转成字符串那一步。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch00-intro.html#sec-pitfalls">ch00 导论</a> 第 7 节坑 4 / 坑 5 · <a href="./chapters/ch02-agent-loop.html#sec-pitfalls">ch02 最小 Agent Loop</a> 第 7 节坑 5</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-pipe-input">
+            <summary>用管道把问题喂进去（<code>echo "..." | npm start</code>），Agent 打完启动横幅就退出了</summary>
+            <div class="faq-a">
+              <p><strong>管道驱动的用法不受支持</strong>，这不是你的环境有问题。根因在输入层：自 ch06 起，为了让 <code>permissions</code> 的确认渠道和 REPL <strong>复用同一个 <code>readline</code> 实例</strong>（同一个 stdin 上不能同时挂两个，否则会互相抢行），<code>readline</code> 必须在 <code>loadExtensions</code> 之前创建——于是扩展加载期间管道里的内容就被读干了，Agent 打完横幅直接退出，看起来像「什么都没发生」。ch03 也记录过更早的表现：非 TTY 输入下 <code>question()</code> 会丢行或直接 reject。</p>
+              <p>要<strong>非交互地</strong>跑，有两条正路：</p>
+              <ul>
+                <li>用 <code>npm run eval</code>——评测跑分器给每个任务起独立子进程、不走 readline，本来就是为无人值守设计的；</li>
+                <li>要程序化驱动 Agent，别绕道 stdin，直接 <code>import { Agent }</code> 逐个 <code>await agent.run(...)</code>。</li>
+              </ul>
+              <p>这是自 ch06 起就存在的<strong>既有行为</strong>、并非某一章引入的缺陷。跨章一致性审校已裁决：历史快照一律不动，这个问题<strong>只在统稿快照 <code>code/final/</code> 里修好</strong>——该快照随收官批 ch12 一并交付，统稿版具体修了哪些已知问题、为什么这样处理，见 ch12 正文。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch11-data-analysis.html#sec-pitfalls">ch11 方向二：数据分析</a> 第 7 节坑 6 · <a href="./chapters/ch03-tools-extensions.html#sec-pitfalls">ch03 工具系统与扩展机制</a> 第 7 节坑 4 · <a href="./chapters/ch06-permissions.html#sec-source">ch06 权限与安全</a> 4.9 节 · 《课程设计文档》D24 ⑤</p>
+            </div>
+          </details>
+
+        </div>
+
+        <h2 id="faq-grp-model">2. 模型、端点与费用</h2>
+        <div class="faq-list">
+
+          <details class="faq-item" id="q-model-name">
+            <summary>报错说模型不存在，或者运行记录里冒出一个我没设过的模型名</summary>
+            <div class="faq-a">
+              <p>两件事要分开：</p>
+              <p><strong>其一，模型名必须是平台官方真实存在的名字。</strong>ch00 那张接入速查表只保证「量级正确」——各平台迭代很快，具体模型名与端点请以官方文档为准。</p>
+              <p><strong>其二，也是本课踩过最多次的坑：不要相信当前 shell 里已经设着的 <code>LLM_MODEL</code> 就是你想要的那个。</strong>跑演示或评测之前，显式覆盖一遍：</p>
+              <figure class="code-block" data-lang="bash">
+                <figcaption class="code-head">
+                  <span class="code-file">bash</span>
+                  <span class="code-lang">bash</span>
+                </figcaption>
+                <pre><code>export LLM_MODEL=deepseek-chat</code></pre>
+              </figure>
+              <p>这条纪律是被真事逼出来的：技术审校在快照阶段<strong>三次</strong>发现 README 里的真实运行记录用了非课程标准的模型名，第三次（ch08）之后，主编把「冒烟测试前显式设置 <code>LLM_MODEL</code>、不信任环境默认值」写进了产出流程的硬性要求，ch10、ch11 的常见坑里也各记了一次。一个没留意的环境默认值，足以让你对着一份用错模型跑出来的结果反复排查。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch10-coding.html#sec-pitfalls">ch10 方向一：代码编程专精</a> 第 7 节坑 4 · <a href="./chapters/ch11-data-analysis.html#sec-pitfalls">ch11 方向二：数据分析</a> 第 7 节坑 5 · 《课程设计文档》更新记录 2026-07-22（ch08 Gate 1 技术审校）</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-provider-choice">
+            <summary>课程用 Anthropic 的消息语义讲，那我是不是必须买 Claude 的 key？</summary>
+            <div class="faq-a">
+              <p>不必。<strong>内部标准选 Anthropic 语义 ≠ 只能用 Claude</strong>——这正是 ch01 第一个文件就写适配层的原因：<code>llm.ts</code> 对外只暴露 <code>LLMProvider</code> 接口，内部把 Anthropic 与 OpenAI 兼容格式的差异（鉴权头、system 的位置、工具调用字段、停止原因取值）全部关在一个文件里。换模型 = 换 <code>LLM_</code> 四件套环境变量，业务代码零改动。</p>
+              <p>两条路线任选其一，全课通用：Anthropic 官方（需要国际支付方式），或 DeepSeek / GLM / Qwen 等 OpenAI 兼容端点（注册即可创建 key，多数有赠送额度）。事实上本课<strong>大部分真实运行记录就是用 <code>deepseek-chat</code> 采集的</strong>。</p>
+              <p>一个必须注意的差别：走 <code>anthropic</code> 分支时 <code>LLM_MODEL</code> 有合理默认值，走 <code>openai</code> 分支时它<strong>必填</strong>——「OpenAI 兼容端点」是一个大家族，各家的模型名毫无交集，替用户猜是不负责任的。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch01-model-api.html#sec-design">ch01 与模型对话</a> 3.1 / 3.2 节 · <a href="./chapters/ch01-model-api.html#sec-source">ch01</a> 4.7 节 · <a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a> 5.3 节</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-cost">
+            <summary>跟着学完一整门课，API 大概要花多少钱？</summary>
+            <div class="faq-a">
+              <p>先说结论：<strong>花不了多少钱</strong>。学习过程的调用以短对话和小任务为主，按 2026 年年中各平台挂牌价估算的量级是——国产低价模型（DeepSeek / GLM / Qwen）约 <strong>¥20 ~ ¥100</strong>；Anthropic 中低档（Haiku / Sonnet）约 <strong>$5 ~ $30</strong>；全程用旗舰档没有必要，建议只在关键章节体验。</p>
+              <p>最大的单项开销是评测章的<strong>全量跑分</strong>（ch09 起每次 <code>npm run eval</code> 都会真实调用模型跑完全部任务：ch09 是 14 个、ch10 16 个、ch11 19 个），跑分器默认推荐低价模型。</p>
+              <p>两个省钱提示：<code>/help</code>、<code>/memory</code>、<code>/context</code> 这类斜杠命令完全在本地执行、<strong>不经过模型、零 API 费用</strong>，放心多用；而<strong>反复重跑长任务是账单最主要的放大器</strong>——日常调试用低价模型，想对比效果时再切旗舰，反正 Model 是可替换的。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a> 5.4 节「全课 API 费用预估」 · <a href="./chapters/ch04-prompt-memory.html#sec-concept">ch04 System Prompt 与记忆</a> 2.4 节 · <a href="./chapters/ch09-evals.html#sec-run">ch09 评测与可观测性</a> 5.3 节</p>
+            </div>
+          </details>
+
+        </div>
+
+        <h2 id="faq-grp-code">3. 代码快照与框架演进</h2>
+        <div class="faq-list">
+
+          <details class="faq-item" id="q-snapshot-independent">
+            <summary><code>code/ch05-v0.4/</code> 是完整项目，还是只有这一章新增的那几个文件？</summary>
+            <div class="faq-a">
+              <p><strong>是完整项目。</strong>每章配的快照都是一份独立可运行的目录：<code>npm install</code> 之后直接 <code>npm start</code> 就能跑，不需要先去把前几章的文件拷过来。所以你从任意一章都能上手。</p>
+              <p>「增量」体现在<strong>讲解</strong>而不是<strong>代码</strong>上：每章第 4 节开头有一张「本章 diff 一览」，正文只精讲这一章新增/修改了什么；未变的部分由章首那条「关于前 N 章」的提示告诉你在哪一章讲过，并注明与上一章快照<strong>逐字节一致</strong>。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch00-intro.html#sec-goal">ch00 导论</a> 第 1 节「从第 01 章起，每一章都会产出一个完整可运行的代码快照」 · <a href="./chapters/ch10-coding.html">ch10 方向一：代码编程专精</a> 章首「关于前九章」callout · 《课程设计文档》第 7 节「代码衔接机制」</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-kernel-freeze-scope">
+            <summary>「内核冻结」到底冻的是哪几个文件？后面八章真的一行都没改过吗？</summary>
+            <div class="faq-a">
+              <p>冻的是 <code>kernel/</code> 下的四个文件：<code>agent.ts</code>、<code>extensions.ts</code>、<code>llm.ts</code>、<code>tools.ts</code>，合计 <strong>821 行</strong>。自 ch03 定稿起承诺不再改动——不加字段、不加切点、不改行为。</p>
+              <p>是真的没改。ch04~ch11 每一章的快照都做过<strong>逐字节比对</strong>，四个文件与上一章完全一致；批次级一致性审校还用机器复验过一次（含 <code>wc -l</code> 实测 821 行）。ch10、ch11 两个方向包也一样，都是「只增不改」。</p>
+              <p>为什么值得给自己上这道枷锁？除了给扩展作者一份稳定契约，更深的一层是<strong>冻结倒逼接口设计</strong>：可以随时改内核的人永远不需要想清楚接口；一旦宣布「明天起不再改」，所有该留的口子都必须今天想全。ch03 里几个看似「本章用不上」的决定——<code>usage</code> 透传、五个 hook 切点、<code>allowedTools</code> 参数——正是因为它们的需求方全在冻结之后，而冻结后<strong>无法补</strong>。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch03-tools-extensions.html#sec-design">ch03 工具系统与扩展机制</a> 3.1 ~ 3.5 节 · 《课程设计文档》D20 · 第 3、4 批批次级 Gate 4 一致性审校的机器复验记录</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-code-verbatim">
+            <summary>正文里的代码块能直接复制去跑吗？会不会和快照对不上？</summary>
+            <div class="faq-a">
+              <p>能，正文代码块与快照源码是<strong>逐字一致</strong>的——这是「文档与代码强一致」这条课程原则的硬性要求，技术审校会逐字符核对，对不上直接判为阻断项、必须返工。</p>
+              <p>这条约束是有教训的：ch07 审校时发现，代码块里的中文弯引号被一次<strong>全局查找替换</strong>误改成了直引号，正文与源码快照就此不再逐字节一致。事故本身无害，但它说明<strong>一次看似无害的文本级批量替换，就足以破坏这个不变量</strong>——此后正文涉及代码块一律不做文本级批量处理。</p>
+              <p>所以如果你发现页面上的代码和本机快照对不上，<strong>以快照源码为准</strong>，并顺手反馈一下。</p>
+              <p class="faq-src">出处：《课程设计文档》更新记录 2026-07-22（ch07 Gate 2 技术审校返工插曲）· 《课程设计文档》第 7 节「文档与代码强一致」</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-frozen-history">
+            <summary>我在某一章快照里发现了小问题，会修吗？<code>code/final/</code> 又是什么？</summary>
+            <div class="faq-a">
+              <p>口径是<strong>历史快照冻结</strong>：ch02~ch11 各章快照一律不动，已知的既有问题<strong>只在统稿快照 <code>code/final/</code> 里修好</strong>，并由收官章如实交代「统稿版修了哪些已知问题、原因是什么」。目前登记在册的有两个：管道驱动输入不受支持（根因见「环境与运行」那一条），以及 <code>code/ch10-coding/directions/coding/code-search/index.ts</code> 的 BOM 不一致。</p>
+              <p>这么做不是嫌麻烦，而是为了保护一条更重要的不变量：动了历史快照，各章「正文代码块与快照逐字一致」就得重新逐章核对一遍。把技术债攒到统稿时集中收拾，本身也是真实的工程叙事。</p>
+              <div class="callout callout-info">
+                <p class="callout-title"><code>code/final/</code> 是什么</p>
+                <p>它是全课程的毕业成果快照：冻结的 v1.0 基座 + 两个方向包 + 毕业项目脚手架 + 一个按需装载方向的单入口（<code>--direction</code> 指定装哪几个方向包，裸跑即纯基座）。它随收官批 ch12 一并交付，<strong>统稿版具体修了哪些已知问题，见 ch12 正文</strong>。</p>
+              </div>
+              <p class="faq-src">出处：《课程设计文档》D24 ⑤（改动半径：历史快照冻结）与 D24 ②（<code>code/final/</code> 形态）· 第 11 节 ch12 收官批待办</p>
+            </div>
+          </details>
+
+        </div>
+
+        <h2 id="faq-grp-path">4. 学习路径与先修</h2>
+        <div class="faq-list">
+
+          <details class="faq-item" id="q-typescript-level">
+            <summary>我不太会 TypeScript，这门课还能学吗？</summary>
+            <div class="faq-a">
+              <p>能。先修对 TS 的要求只有一条：<strong>能读懂类型标注</strong>。ch00 文末附了一份《TS 速览（十分钟够用版）》，把本课用到的最小集补齐就够。全课零构建，用 <code>npx tsx</code> 直接跑 <code>.ts</code>，不需要你配置任何编译流程。</p>
+              <p>真正会卡住人的其实不是 TS，而是 <strong>JS 异步</strong>。ch00 的「60 秒自查」里有一条是「给我一段带 async/await 的 JS 代码，我能读懂它的执行顺序」——如果只在这一条上犹豫，建议先花一两天补 JS 异步编程再回来，会顺畅得多。</p>
+              <p>另外两条先修同样重要：一年以上编程经验（写过真实的小项目）、会用命令行；<strong>零 AI 背景即可</strong>，不需要机器学习知识，所有 LLM 相关概念课程内讲清。</p>
+              <p class="faq-src">出处：<a href="./chapters/ch00-intro.html#sec-env">ch00 导论</a> 5.5「先修要求」/ 5.6「60 秒自查」 · <a href="./chapters/ch00-intro.html#sec-appendix-ts">ch00 附录：TS 速览</a> · 《课程设计文档》D14</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-skip-chapters">
+            <summary>能不能挑着看？非得从 ch00 一路读到 ch11 吗？</summary>
+            <div class="faq-a">
+              <p><strong>代码上可以，概念上分情况。</strong>每章快照都独立可运行，直接跳进去跑不会缺文件——ch00 的进度说明就明确写过 ch02 是自包含的（它所需的 <code>llm.ts</code> 已随其快照提供）。</p>
+              <p>但概念是有依赖链的，可以按三段来看：</p>
+              <ul>
+                <li><strong>ch01 → ch02 → ch03 是全书地基</strong>，建议按顺序读完：tool use 协议、agent loop、扩展机制与五个 hook 切点，后面每一章都建立在这三样东西上；</li>
+                <li><strong>ch04 ~ ch09（进阶篇）相对独立</strong>，各自实现一个 Harness 子系统。想先看权限就直接去 ch06，章首的「关于前 N 章」提示会告诉你未变的部分在哪一章讲过；</li>
+                <li><strong>ch10 与 ch11（高级篇）是并列的两个方向</strong>，从同一个 v1.0 基座各自长出来，互不依赖，谁先看都行。</li>
+              </ul>
+              <p class="faq-src">出处：<a href="./chapters/ch00-intro.html#sec-quiz">ch00 导论</a> 第 8 节进度说明 · 各章章首「关于前 N 章」callout · <a href="./chapters/ch11-data-analysis.html#sec-concept">ch11 方向二：数据分析</a> 2.1 节「两条平行的产品路线」 · 《课程设计文档》第 7 节</p>
+            </div>
+          </details>
+
+        </div>
+
+        <h2 id="faq-grp-site">5. 教程站与 AI 助教</h2>
+        <div class="faq-list">
+
+          <details class="faq-item" id="q-offline">
+            <summary>看这个教程站要联网吗？能不能下载下来离线看？</summary>
+            <div class="faq-a">
+              <p>能完全离线。本站是<strong>零 CDN、零外部资源</strong>的纯静态页面——没有外链字体、没有外链脚本、没有图片请求，图示全是内联 SVG。把仓库拉下来，双击 <code>index.html</code>（<code>file://</code> 协议）就能完整使用，包括左侧导航、代码高亮与复制、章末自测、验收清单勾选。</p>
+              <p>唯一的网络例外是右下角的 <strong>AI 助教</strong>：它<strong>加载时零网络、默认不激活</strong>，只有在你自己填好 API key 并主动点「发送」时，才由浏览器直接向你选的模型平台发一次请求。没配 key、断网、或平台不可达时，它会降级成友好提示加「复制问题去网页版」的外链兜底，入口常驻但不影响任何学习功能。</p>
+              <p class="faq-src">出处：《课程设计文档》D1（纯静态、零 CDN、离线可读）与 D19（AI 助教是唯一的运行时可选网络功能）· <code>assets/README.md</code> 开篇硬性约束与第 16 节</p>
+            </div>
+          </details>
+
+          <details class="faq-item" id="q-local-storage">
+            <summary>助教的 API key 存在哪？换个浏览器后我勾的验收清单怎么全没了？</summary>
+            <div class="faq-a">
+              <p>两者都存在<strong>你自己浏览器的 localStorage</strong> 里，键统一用 <code>mh:</code> 前缀，站点没有任何后端。</p>
+              <ul>
+                <li><strong>API key / 模型名</strong>：按平台分别保存，<strong>仅存本机，经 HTTPS 直发你所选的平台，不经过教程站的任何服务器</strong>（助教面板里也显著声明了这一点）。</li>
+                <li><strong>学习痕迹</strong>：主题偏好、已访问章节（首页进度条）、「继续学习」入口、各章验收清单的勾选状态。</li>
+              </ul>
+              <p>所以换浏览器、换设备、开无痕窗口、或清理站点数据，这些记录都会丢——这是纯静态站零后端的直接结果，不是 bug。另外在 <code>file://</code> 下个别浏览器会禁用 localStorage，此时站点会降级为「不持久化」继续工作，功能照常，只是关掉页面就不记得了。</p>
+              <p class="faq-src">出处：《课程设计文档》D15（进度存 localStorage）与 D19（key 自带、仅存本机、浏览器直连）· <code>assets/README.md</code> 第 15 节 localStorage 键表与第 16 节 AI 助教行为要点</p>
+            </div>
+          </details>
+
+        </div>
+
+        <h2 id="faq-more">继续查阅</h2>
+        <div data-resource-cards="others"><!-- 其余资源页入口由 assets/js/main.js 生成 --></div>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+          <p>本页条目全部取自真实发生过的问题，答案以章节正文为准</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="./assets/js/main.js"></script>
+  <script src="./assets/js/assistant.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "name": "miniharness",
+  "version": "1.0.0",
+  "description": "《从零构建 AI Agent》统稿版代码快照：冻结的 v1.0 基座 + 两个方向包（coding / data-analysis）+ 毕业项目脚手架，由唯一入口 main.ts 按 --direction 装配式装载",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "tsx main.ts",
+    "start:coding": "tsx main.ts --direction coding",
+    "start:data": "tsx main.ts --direction data-analysis",
+    "start:all": "tsx main.ts --direction coding,data-analysis",
+    "demo:coding": "cd demo-project && tsx ../main.ts --direction coding",
+    "demo:data": "cd demo-data && tsx ../main.ts --direction data-analysis",
+    "typecheck": "tsc --noEmit",
+    "eval": "tsx evals/run.ts",
+    "eval:verbose": "tsx evals/run.ts --verbose"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-filesystem": "^2026.7.10",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

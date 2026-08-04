@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的房间 · 活数据版</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --ink:#1a1a1a; --gray:#8f8f8f; --line:#e4e4e0; --paper:#fafaf8; --card:#ffffff;
+    --accent:#1a1a1a; --soft:#f2f2ee;
+  }
+  body.theme-warm {
+    --ink:#4a3a28; --gray:#9a8a72; --line:#e8dcc8; --paper:#faf6ee; --card:#fffdf7;
+    --accent:#c67f3d; --soft:#f5ecdd;
+  }
+  body { background:var(--paper); color:var(--ink); font-family:"PingFang SC","Microsoft YaHei",sans-serif; min-height:100vh; transition:background .3s, color .3s; }
+  .wrap { max-width:980px; margin:0 auto; padding:36px 24px 56px; }
+  img.ico { width:100%; height:100%; object-fit:contain; }
+
+  /* ===== 顶栏 ===== */
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:30px; flex-wrap:wrap; gap:14px; }
+  .hello h1 { font-size:30px; font-weight:800; }
+  .hello .sub { margin-top:6px; font-size:12.5px; color:var(--gray); letter-spacing:2px; }
+  .top-actions { display:flex; gap:10px; align-items:center; }
+  .btn {
+    border:1.5px solid var(--ink); background:var(--card); color:var(--ink);
+    font-size:12.5px; padding:8px 16px; border-radius:9px; cursor:pointer; transition:all .15s;
+  }
+  .btn:hover { background:var(--ink); color:var(--card); }
+
+  /* ===== 卡片墙：大小交错 ===== */
+  .grid { display:grid; grid-template-columns:repeat(4, 1fr); grid-auto-rows:112px; gap:16px; grid-auto-flow:dense; }
+  @media(max-width:760px){ .grid{ grid-template-columns:repeat(2, 1fr); } }
+  .tile {
+    position:relative; background:var(--card); border:1.5px solid var(--line); border-radius:16px;
+    padding:16px; cursor:pointer; transition:transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+  .tile:hover { transform:translateY(-3px); border-color:var(--accent); box-shadow:0 12px 26px rgba(0,0,0,.08); }
+  .tile:active { transform:translateY(0) scale(.985); }
+  .tile.large { grid-column:span 2; grid-row:span 2; }
+  .tile.wide  { grid-column:span 2; grid-row:span 1; }
+  .tile.hide { display:none; }
+
+  .tile .head { display:flex; align-items:center; gap:10px; }
+  .tile .ic { width:38px; height:38px; flex-shrink:0; }
+  .tile .t-name { font-size:15px; font-weight:700; }
+  .tile .t-desc { font-size:11px; color:var(--gray); margin-top:2px; }
+  .tile .close {
+    position:absolute; top:10px; right:10px; width:24px; height:24px; border-radius:50%;
+    border:none; background:var(--soft); color:var(--gray); font-size:13px; line-height:1; cursor:pointer;
+    opacity:0; transition:opacity .15s;
+  }
+  .tile:hover .close { opacity:1; }
+  .tile .close:hover { background:var(--ink); color:var(--card); }
+
+  /* 活数据 */
+  .tile .big { font-size:30px; font-weight:800; letter-spacing:-1px; margin-top:auto; line-height:1.1; }
+  .tile .big small { font-size:12px; font-weight:400; color:var(--gray); letter-spacing:0; margin-left:6px; }
+  .tile .spark { margin-top:auto; height:34px; }
+  .tile .spark svg { width:100%; height:100%; }
+  .tile .stat-row { margin-top:auto; display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--gray); }
+  .tile .stat-row b { color:var(--ink); font-size:16px; }
+  .tile .bar-track { height:7px; border-radius:5px; background:var(--soft); overflow:hidden; margin-top:auto; }
+  .tile .bar-fill { height:100%; border-radius:5px; background:var(--accent); transition:width .5s ease; }
+  .tile .mini-cats { margin-top:auto; display:flex; gap:6px; }
+  .tile .mini-cats span { font-size:10.5px; color:var(--gray); background:var(--soft); padding:2px 8px; border-radius:999px; }
+  .tile .badge { position:absolute; top:12px; left:14px; font-size:10.5px; letter-spacing:1px; color:var(--gray); text-transform:uppercase; }
+
+  /* 业务页 */
+  .page { display:none; }
+  .page.active { display:block; animation:fadeIn .22s ease; }
+  @keyframes fadeIn { from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none} }
+  .page-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
+  .page-head h2 { font-size:22px; font-weight:800; }
+  .card { background:var(--card); border:1.5px solid var(--line); border-radius:16px; padding:22px; }
+  .amount { font-size:42px; font-weight:800; letter-spacing:-1px; }
+  .amount small { font-size:13px; font-weight:400; color:var(--gray); margin-left:8px; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; padding:11px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .row:last-child { border-bottom:none; }
+  .row b { font-variant-numeric:tabular-nums; }
+  .mt { margin-top:16px; }
+  .section-title { font-size:12px; letter-spacing:3px; color:var(--gray); margin-bottom:10px; text-transform:uppercase; }
+  .curve svg { width:100%; height:120px; display:block; }
+  .tag { display:inline-block; font-size:12px; border:1px solid var(--ink); border-radius:999px; padding:4px 14px; margin:4px 6px 0 0; }
+  .tag.hl { background:var(--ink); color:var(--card); }
+  .note { margin-top:14px; font-size:12.5px; color:var(--gray); }
+  footer { margin-top:38px; font-size:11px; letter-spacing:2px; color:var(--gray); text-align:center; text-transform:uppercase; }
+  footer a { color:var(--ink); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="hello">
+      <h1 id="greeting">你好，Michael</h1>
+      <div class="sub" id="dateLine"></div>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="themeBtn" onclick="toggleTheme()">换主题</button>
+      <button class="btn" onclick="resetTiles()">恢复卡片</button>
+    </div>
+  </header>
+
+  <!-- 首页卡片墙 -->
+  <section id="home"><div class="grid" id="tiles"></div></section>
+
+  <!-- 业务页 -->
+  <section class="page" id="page-ledger">
+    <div class="page-head"><h2>记账</h2><button class="btn" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>较上月 ↓8%</small></div>
+      <div class="row mt"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-fitness">
+    <div class="page-head"><h2>健身</h2><button class="btn" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周训练 · 3/5 练</div>
+      <div class="curve">
+        <svg viewBox="0 0 800 120" preserveAspectRatio="none">
+          <polyline points="20,100 150,88 280,96 410,64 540,76 670,40 780,22"
+                    fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="20" cy="100" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="280" cy="96" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="540" cy="76" r="4" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+          <circle cx="780" cy="22" r="5" fill="var(--ink)"/>
+        </svg>
+      </div>
+      <div class="note">曲线在往上走，保持住。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-bar">
+    <div class="page-head"><h2>酒柜</h2><button class="btn" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周 3 杯</div>
+      <div class="row"><span>Old Fashioned</span><b>8/2</b></div>
+      <div class="row"><span>Negroni</span><b>8/1</b></div>
+      <div class="row"><span>Gin Tonic</span><b>7/31</b></div>
+      <div class="note">周六要不要试个新配方？</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-garden">
+    <div class="page-head"><h2>花园</h2><button class="btn" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">我的花园</div>
+      <div>
+        <span class="tag hl">连续 12 天</span>
+        <span class="tag">记账 12 天</span>
+        <span class="tag">训练 8 次</span>
+        <span class="tag">调酒 3 杯</span>
+      </div>
+      <div class="note">坚持记录的每一天，都会让花园里多长一点新芽。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-game">
+    <div class="page-head"><h2>独立游戏</h2><button class="btn" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">工作角 · 进行中</div>
+      <div class="row"><span>玩法原型</span><b>70%</b></div>
+      <div class="bar-track mt"><div class="bar-fill" style="width:70%"></div></div>
+      <div class="mt"><span class="tag hl">✓ 玩法验证</span><span class="tag">→ 美术方向</span><span class="tag">发行</span></div>
+      <div class="note">这个角落长在你的房间里。</div>
+    </div>
+  </section>
+
+  <footer>我的房间 · 活数据版 &nbsp;|&nbsp; <a href="../../ai-game-showcase/index.html">20 种风格</a></footer>
+</div>
+
+<script>
+// ===== 插件清单：id / 名称 / 图标 / 尺寸 / 摘要渲染 =====
+const PLUGINS = [
+  {
+    id:"ledger", name:"记账", icon:"../../Asset/openmoji/moneybag.svg", size:"large",
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">记账</div><div class="t-desc">本月支出</div></div></div>
+      <div class="big">¥2,340<small>↓8%</small></div>
+      <div class="mini-cats"><span>餐饮 823</span><span>交通 310</span><span>娱乐 486</span></div>
+      <div class="spark"><svg viewBox="0 0 200 34" preserveAspectRatio="none">
+        <polyline points="0,26 40,20 80,24 120,14 160,18 200,8" fill="none" stroke="var(--accent)" stroke-width="2"/>
+      </svg></div>`
+  },
+  {
+    id:"fitness", name:"健身", icon:"../../Asset/openmoji/weightlifter.svg", size:"wide",
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">健身</div><div class="t-desc">本周训练</div></div></div>
+      <div class="stat-row"><span>完成</span><b>3/5</b></div>
+      <div class="bar-track"><div class="bar-fill" style="width:60%"></div></div>`
+  },
+  {
+    id:"bar", name:"酒柜", icon:"../../Asset/openmoji/cocktail.svg", size:"small",
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">酒柜</div><div class="t-desc">本周 3 杯</div></div></div>`
+  },
+  {
+    id:"garden", name:"花园", icon:"../../Asset/openmoji/seedling.svg", size:"small",
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">花园</div><div class="t-desc">连续 12 天</div></div></div>`
+  },
+  {
+    id:"game", name:"独立游戏", icon:"../../Asset/openmoji/videogame.svg", size:"small",
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">独立游戏</div><div class="t-desc">原型 70%</div></div></div>`
+  },
+  {
+    id:"weather", name:"天气", icon:"../../Asset/openmoji/sun.svg", size:"small", builtin:true,
+    render:t => `
+      <div class="head"><div class="ic"><img class="ico" src="${t.icon}"></div><div><div class="t-name">天气</div><div class="t-desc">上海 · 多云</div></div></div>
+      <div class="big" style="font-size:22px">26°</div>`
+  },
+];
+
+const hidden = new Set();
+const home = document.getElementById("home");
+const tiles = document.getElementById("tiles");
+
+function renderTiles() {
+  tiles.innerHTML = PLUGINS.filter(p => !hidden.has(p.id)).map(p => `
+    <div class="tile ${p.size}${p.builtin ? "" : ""}" onclick="openPage('${p.id}')">
+      ${p.builtin ? "" : `<button class="close" onclick="event.stopPropagation();hideTile('${p.id}')" title="隐藏">×</button>`}
+      ${p.render(p)}
+    </div>`).join("");
+}
+
+function hideTile(id) { hidden.add(id); renderTiles(); }
+function resetTiles() { hidden.clear(); renderTiles(); }
+
+function openPage(id) {
+  if (id === "weather") return; // 内置天气卡暂不进页
+  home.style.display = "none";
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  document.getElementById("page-" + id).classList.add("active");
+  window.scrollTo(0, 0);
+}
+function goHome() {
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  home.style.display = "block";
+}
+
+// ===== 时段问候 + 日期 =====
+function setGreeting() {
+  const h = new Date().getHours();
+  const g = h < 6 ? "夜深了，" : h < 12 ? "早上好，" : h < 18 ? "下午好，" : "晚上好，";
+  document.getElementById("greeting").textContent = g + "Michael";
+  const now = new Date();
+  const week = ["日","一","二","三","四","五","六"][now.getDay()];
+  document.getElementById("dateLine").textContent = `${now.getMonth()+1}月${now.getDate()}日 · 周${week} · 记录第 12 天`;
+}
+
+// ===== 主题切换 =====
+let warm = false;
+function toggleTheme() {
+  warm = !warm;
+  document.body.classList.toggle("theme-warm", warm);
+  document.getElementById("themeBtn").textContent = warm ? "黑白主题" : "暖色主题";
+}
+
+setGreeting();
+renderTiles();
+</script>
+</body>
+</html>

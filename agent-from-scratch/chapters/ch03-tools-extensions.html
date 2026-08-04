@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch03 工具系统与扩展机制 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch03-tools-extensions" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">基础篇 · ch03 · miniharness v0.2</p>
+          <h1>工具系统与扩展机制</h1>
+          <p class="chapter-meta">本章产出：kernel/extensions.ts（register(api)：tools / hooks / commands 三个注册口）+ 首个扩展包 extensions/file-tools（edit_file / write_file）＝ miniharness v0.2（快照 code/ch03-v0.2）——本章后<strong>内核冻结</strong></p>
+        </header>
+
+        <p>第 02 章的结尾埋了一个伏笔：做过练习 2-1 的同学已经体验过「加工具不动循环」——写一个 <code>grep_files</code>，只需在 <code>tools</code> 数组里添一个元素，<code>agent.ts</code> 一行不改。本章把这种解耦推到极致：<strong>加能力，连内核都不改</strong>。我们先补上工具设计的方法论（第 02 章只立了两条原则，这次讲全），然后完成内核的最后一块拼图——极简扩展 API <code>register(api)</code>，暴露 tools / hooks / commands 三个注册口；再用它交付第一个扩展包 <code>file-tools</code>，让 Agent 第一次真正<em>修改</em>你磁盘上的文件。本章结束时，<code>kernel/</code> 四个文件——821 行（剔除注释与空行后约 550 行实际代码）——全部定稿并<strong>冻结</strong>：从第 04 章直到全书结束，记忆、上下文压缩、权限、subagent、MCP、trace，每一个新子系统都只以扩展的形式长出来，内核一行不改。冻结不是偷懒，而是本章最重要的设计练习：一旦宣布「不再改」，所有该留的口子就必须现在一次想清楚。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：理解「极简内核 + 高扩展」的边界怎么划，并具备为 miniharness 写自己扩展的能力——工具、hook、命令三选一起步。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch03-v0.2</code>：让 Agent 通过 <code>file-tools</code> 扩展提供的 <code>edit_file</code> <strong>真实修改</strong>一个文件（改完去磁盘上核对）；</li>
+          <li>能说出三个注册口（<code>registerTool</code> / <code>registerHook</code> / <code>registerCommand</code>）各自给谁添能力、影响 Agent 的哪一面；</li>
+          <li>能按顺序说出五个 hook 切点在 agent loop 中的位置，以及各自将支撑后面哪一章的能力；</li>
+          <li>能解释「内核冻结」冻的是什么、为什么值得冻。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 工具设计三原则</h3>
+        <p>第 02 章立过一条贯穿全课程的工具纪律——<strong>错误转字符串而不抛异常</strong>，另有一条「输出统一截断」的纪律本章没有新内容，继续原样生效，不再展开。本章把工具设计的方法论补全为三条原则：原则一是第 02 章埋下的伏笔，这里正式拆开讲；原则二就是刚才说的错误转字符串纪律；原则三是新的：</p>
+        <p><strong>原则一：description 是写给模型看的接口文档。</strong>工具定义（<code>ToolDef</code>）随每次请求发给模型，模型主要靠 <code>description</code> 决定「什么时候调用它、怎么用」。所以 description 不是给人看的备注，而是决定工具会不会被正确使用的<em>行为规范</em>。看本章新工具 <code>edit_file</code> 的定义（来自 <code>extensions/file-tools/index.ts</code>，第 4 节会完整拆解这个文件）：</p>
+        <figure class="code-block" data-lang="ts" data-add="3-6">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>const editFileDef: ToolDef = {
+  name: "edit_file",
+  description:
+    "对文本文件做精确修改：把文件中唯一出现的 old_string 整体替换为 new_string。" +
+    "old_string 必须与文件现有内容逐字符一致、且在文件中只出现一次，否则返回错误。" +
+    "修改前请先用 read_file 查看文件当前内容。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "要修改的文件路径" },
+      old_string: { type: "string", description: "要被替换的原文，必须在文件中唯一出现" },
+      new_string: { type: "string", description: "替换后的新文本，可为空字符串（表示删除 old_string）" },
+    },
+    required: ["path", "old_string", "new_string"],
+  },
+};</code></pre>
+        </figure>
+        <p>三句话各有分工：第一句说「这是干什么的」，第二句说清约束（逐字符一致、唯一出现——违反会怎样），第三句直接给出使用姿势（先 <code>read_file</code> 再改）。第 5 节的真实运行记录里你会看到，模型确实先读文件再发起修改——那不是巧合，是这句 description 在起作用。第 02 章练习 2-2 的教训也在这里归位：<strong>工具行为与工具描述必须保持一致</strong>，描述过时会让模型按错误的预期决策。</p>
+          <p><strong>原则二：错误转字符串，而不是抛异常。</strong>第 02 章 3.2 节论证过：模型是最擅长处理错误<em>文本</em>的那一方，把错误描述作为 tool_result 交回去，它通常能自我纠正；任由异常上抛，一个 <code>ENOENT</code> 就会击穿整个循环。本章所有新代码继续执行这条纪律。</p>
+        <p><strong>原则三：失败信息要给出补救指引。</strong>这是原则二的进阶：错误字符串不只说「错了」，还要说「错在哪、下一步怎么办」。<code>edit_file</code> 是最好的例证——精确替换最常见的两种失败是「找不到 old_string」和「old_string 不唯一」，每个分支的返回值都是一份操作指引：</p>
+        <figure class="code-block" data-lang="ts" data-add="3-6,10-11">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  if (count === 0) {
+    return (
+      `错误：在 ${p} 中找不到 old_string。请先用 read_file 查看当前内容——` +
+      `old_string 必须与文件内容逐字符一致（包括空格、换行与缩进）。` +
+      `另外注意：Windows 文件常用 CRLF（\\r\\n）行尾，跨行匹配失败时请检查换行符差异`
+    );
+  }
+  if (count &gt; 1) {
+    return (
+      `错误：old_string 在 ${p} 中出现了 ${count} 处，无法确定要改哪一处。` +
+      `请在 old_string 里带上前后几行内容作为上下文，使其唯一`
+    );
+  }</code></pre>
+        </figure>
+        <p>0 次匹配时，指引模型去读文件、检查逐字符一致性，甚至提前点破最阴险的陷阱——CRLF 行尾（第 7 节的坑 2）；多次匹配时，直接告诉它修复动作：「带上前后几行内容作为上下文，使其唯一」。模型拿到这样的错误信息，下一次调用几乎总能成功。对比一下只返回「替换失败」的工具——模型只能盲目重试，第 02 章坑 3 的死循环就是这么来的。</p>
+
+        <h3>2.2 扩展机制：内核与扩展的边界怎么划</h3>
+        <p>先定义术语。<strong>扩展（extension）</strong>是一段不属于内核、但能通过内核预留的注册接口给系统添加能力的代码；<strong>扩展机制</strong>就是那套注册接口，加上「在哪些位置、以什么方式让外部代码介入」的约定。它回答的问题是：当一个系统需要不断长出新能力时，哪些代码有资格「永远不变」？</p>
+        <p>划分的标准只有一条：<strong>会变的进扩展，不变的进内核</strong>。回看前两章写下的代码——agent loop 的「提议 → 执行 → 回填 → 再决策」时序、messages 数组的进出纪律、tool_use 与 tool_result 的 id 配对、<code>LLMProvider</code> 接口，这些是 Agent 的<em>结构</em>，从 Claude Code 到 pi 到你手写的 miniharness 都长一个样，没有理由变。而「有哪些工具」「怎么管理上下文」「哪些操作要用户确认」，这些是 Agent 的<em>策略</em>，每个方向、每个团队、甚至每个项目都不同——第 10 章的编程 Agent 和第 11 章的数据分析 Agent 用的是同一个内核、完全不同的扩展。结构进内核，策略进扩展。</p>
+        <p>miniharness 的扩展机制小到可以一句话说完：<strong>一个扩展 = 一个名字 + 一个 <code>register</code> 函数</strong>；加载时内核把 <code>ExtensionAPI</code> 递给它，上面恰好三个方法，对应扩展影响 Agent 的三种方式：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>注册口</th><th>给谁添能力</th><th>影响 Agent 的哪一面</th><th>本章例子</th><th>后续哪些章用它</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>registerTool</code></td><td>给<strong>模型</strong>添「手」</td><td>模型能对世界做什么</td><td>edit_file / write_file</td><td>ch07 subagent、ch08 MCP</td></tr>
+              <tr><td><code>registerHook</code></td><td>给<strong>循环</strong>装「阀门」</td><td>loop 各环节的行为：注入、改写、拦截、观测</td><td>（本章只留切点，暂无内置 hook）</td><td>ch04 记忆、ch05 上下文、ch06 权限、ch09 trace</td></tr>
+              <tr><td><code>registerCommand</code></td><td>给<strong>用户</strong>添命令</td><td>REPL 的本地功能，不经过模型</td><td>/help</td><td>各章的调试与管理命令</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>三个注册口分别面向 Agent 系统的三方参与者：模型、循环、用户。工具你已经很熟了，命令也不难理解（以 <code>/</code> 开头的输入由 Harness 本地处理，零 API 费用）；真正需要花篇幅讲清的是中间那个新概念——hook。</p>
+
+        <h3>2.3 hook：在循环的固定位置装阀门</h3>
+        <p><strong>hook（钩子）</strong>是软件工程的经典机制：宿主程序在自己的执行流程中预留若干固定位置，允许外部代码把函数「挂」上去；流程走到那个位置时，宿主暂停手头的事，依次调用挂着的函数，再继续。预留的位置叫<strong>切点（hook point）</strong>。宿主决定「哪里可以挂、挂上的函数能做什么」，外部决定「挂不挂、挂什么」——控制权的这种分配，正是「内核不变、能力可变」的实现手段。</p>
+        <p>miniharness 在 agent loop 上开了<strong>五个</strong>切点——也是全部切点，内核冻结后不会再多：</p>
+        <svg viewBox="0 0 880 380" role="img" aria-label="五个 hook 切点在 agent loop 中的位置：session_start 仅在首次 run 前执行一次；循环内依次是 before_request（请求模型前，可改写历史）、请求模型、after_response（响应后，纯观测）；有 tool_use 时进入 before_tool（执行前，可拦截或改写入参）、执行工具、after_tool（执行后，纯观测），回填结果后进入下一轮；无 tool_use 时返回最终回答，本轮结束">
+          <!-- 出口：无 tool_use -->
+          <line class="diagram-line" x1="800" y1="50" x2="800" y2="26"/>
+          <polyline class="diagram-line" points="795,34 800,26 805,34" fill="none"/>
+          <text class="diagram-text-dim" x="788" y="22" text-anchor="end" font-size="11">无 tool_use（end_turn）→ 返回最终回答，本轮结束</text>
+          <!-- 第一行 -->
+          <rect class="diagram-box-accent" x="20" y="50" width="130" height="64" rx="10"/>
+          <text class="diagram-text" x="85" y="75" text-anchor="middle" font-size="12.5">① session_start</text>
+          <text class="diagram-text-dim" x="85" y="95" text-anchor="middle" font-size="10.5">追加 system · ch04</text>
+          <text class="diagram-text-dim" x="85" y="132" text-anchor="middle" font-size="10.5">仅首次 run 前执行一次</text>
+          <line class="diagram-line" x1="150" y1="82" x2="190" y2="82"/>
+          <polyline class="diagram-line" points="182,77 190,82 182,87" fill="none"/>
+          <rect class="diagram-box-accent" x="190" y="50" width="140" height="64" rx="10"/>
+          <text class="diagram-text" x="260" y="75" text-anchor="middle" font-size="12.5">② before_request</text>
+          <text class="diagram-text-dim" x="260" y="95" text-anchor="middle" font-size="10.5">改写历史 · ch05</text>
+          <line class="diagram-line" x1="330" y1="82" x2="370" y2="82"/>
+          <polyline class="diagram-line" points="362,77 370,82 362,87" fill="none"/>
+          <rect class="diagram-box" x="370" y="50" width="150" height="64" rx="10"/>
+          <text class="diagram-text" x="445" y="75" text-anchor="middle" font-size="12.5">请求模型</text>
+          <text class="diagram-text-dim" x="445" y="95" text-anchor="middle" font-size="10.5">provider.chat()</text>
+          <line class="diagram-line" x1="520" y1="82" x2="560" y2="82"/>
+          <polyline class="diagram-line" points="552,77 560,82 552,87" fill="none"/>
+          <rect class="diagram-box-accent" x="560" y="50" width="140" height="64" rx="10"/>
+          <text class="diagram-text" x="630" y="75" text-anchor="middle" font-size="12.5">③ after_response</text>
+          <text class="diagram-text-dim" x="630" y="95" text-anchor="middle" font-size="10.5">纯观测 · ch09</text>
+          <line class="diagram-line" x1="700" y1="82" x2="740" y2="82"/>
+          <polyline class="diagram-line" points="732,77 740,82 732,87" fill="none"/>
+          <rect class="diagram-box" x="740" y="50" width="120" height="64" rx="10"/>
+          <text class="diagram-text" x="800" y="87" text-anchor="middle" font-size="12.5">有 tool_use？</text>
+          <!-- 分支：有 tool_use -->
+          <polyline class="diagram-line" points="800,114 800,322 700,322" fill="none"/>
+          <polyline class="diagram-line" points="708,317 700,322 708,327" fill="none"/>
+          <text class="diagram-text-dim" x="810" y="210" text-anchor="start" font-size="10.5">有</text>
+          <!-- 第二行（自右向左） -->
+          <rect class="diagram-box-accent" x="560" y="290" width="140" height="64" rx="10"/>
+          <text class="diagram-text" x="630" y="315" text-anchor="middle" font-size="12.5">④ before_tool</text>
+          <text class="diagram-text-dim" x="630" y="335" text-anchor="middle" font-size="10.5">拦截/改参 · ch06</text>
+          <line class="diagram-line" x1="560" y1="322" x2="520" y2="322"/>
+          <polyline class="diagram-line" points="528,317 520,322 528,327" fill="none"/>
+          <rect class="diagram-box" x="370" y="290" width="150" height="64" rx="10"/>
+          <text class="diagram-text" x="445" y="315" text-anchor="middle" font-size="12.5">执行工具</text>
+          <text class="diagram-text-dim" x="445" y="335" text-anchor="middle" font-size="10.5">runTool()</text>
+          <line class="diagram-line" x1="370" y1="322" x2="330" y2="322"/>
+          <polyline class="diagram-line" points="338,317 330,322 338,327" fill="none"/>
+          <rect class="diagram-box-accent" x="190" y="290" width="140" height="64" rx="10"/>
+          <text class="diagram-text" x="260" y="315" text-anchor="middle" font-size="12.5">⑤ after_tool</text>
+          <text class="diagram-text-dim" x="260" y="335" text-anchor="middle" font-size="10.5">纯观测 · ch09</text>
+          <line class="diagram-line" x1="190" y1="322" x2="150" y2="322"/>
+          <polyline class="diagram-line" points="158,317 150,322 158,327" fill="none"/>
+          <rect class="diagram-box" x="20" y="290" width="130" height="64" rx="10"/>
+          <text class="diagram-text" x="85" y="315" text-anchor="middle" font-size="12.5">回填结果</text>
+          <text class="diagram-text-dim" x="85" y="335" text-anchor="middle" font-size="10.5">tool_result → user</text>
+          <!-- 回到下一轮 -->
+          <polyline class="diagram-line" points="85,290 85,200 260,200 260,114" fill="none"/>
+          <polyline class="diagram-line" points="255,122 260,114 265,122" fill="none"/>
+          <text class="diagram-text-dim" x="170" y="192" text-anchor="middle" font-size="10.5">进入下一轮（回到 ②）</text>
+        </svg>
+        <p>图中带圈号的强调框就是五个切点，正好嵌在你已烂熟于心的第 02 章循环时序里。下表按切点在循环中出现的先后排列，「权限」一列标出各自的能力层级：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>切点</th><th>时机</th><th>权限</th><th>后续哪章用它</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>session_start</code></td><td>Agent 首次 run 前（仅一次）</td><td><strong>注入</strong>：返回文本追加进 system prompt</td><td>ch04 记忆（AGENT.md）</td></tr>
+              <tr><td><code>before_request</code></td><td>每次请求模型前</td><td><strong>改写</strong>：返回新数组则替换对话历史</td><td>ch05 上下文压缩</td></tr>
+              <tr><td><code>after_response</code></td><td>每次模型响应后</td><td><strong>观测</strong>：只读，不影响循环</td><td>ch05 上下文（校准/缓存观测）、ch09 trace</td></tr>
+              <tr><td><code>before_tool</code></td><td>每次工具执行前</td><td><strong>裁决</strong>：放行 / 拦截 / 改写入参</td><td>ch06 权限确认</td></tr>
+              <tr><td><code>after_tool</code></td><td>每次工具执行后</td><td><strong>观测</strong>：只读，不影响循环</td><td>ch09 trace</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>留意「权限」一列的梯度：两个 <code>after_*</code> 切点是纯观测者，看得见、摸不着；<code>session_start</code> 只能追加不能覆盖；<code>before_request</code> 能改写历史；<code>before_tool</code> 权力最大——能一票否决一次工具调用。权限不同，出错时的处置也应该不同，这是第 3 节要展开的重头戏。为什么恰好是这五个、不多不少？这个问题同样留给第 3 节——答案藏在后面六章的需求清单里。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 内核冻结：为什么要冻、冻的是什么</h3>
+        <p>「冻结」在这里是一个正式承诺：<code>kernel/</code> 四个文件（<code>llm.ts</code> / <code>tools.ts</code> / <code>agent.ts</code> / <code>extensions.ts</code>）自本章定稿后不再改动——不加字段、不加切点、不改行为。为什么值得给自己上这道枷锁？</p>
+        <p>第一重理由是给<strong>扩展作者</strong>的：扩展写在别人的地基上，地基天天动，楼就没法盖。冻结之后，<code>ExtensionAPI</code> 的三个注册口和五个切点的语义就是稳定契约，第 04~09 章的六个子系统、你毕业项目的自选方向，都可以放心押注在上面。第二重理由是给<strong>你自己</strong>的，也是更深的一层：<strong>冻结倒逼接口设计</strong>。可以随时改内核的人，永远不需要想清楚接口；而一旦宣布「明天起不再改」，所有该留的口子都必须今天想全——本章接下来的每个小节，讲的都是「因为要冻结，所以现在必须做对」的某个决定。这种练习在真实工程里有个熟悉的名字：设计公开 API。发布之后，每个签名都是对外的承诺，改一次伤一片用户。</p>
+        <p>冻结还顺带立了一条规矩，写在本章 <code>kernel/tools.ts</code> 的头注释里：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/tools.ts（头注释节选）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 专门的写文件、改文件工具（edit_file / write_file）本章起由 extensions/file-tools
+// 扩展包提供——它们不进内核，为的是立下规矩：内核只保证「能长出工具」，
+// 不预设「该有哪些工具」，此后一切新能力都以扩展交付。</code></pre>
+        </figure>
+        <p>edit_file / write_file 明明是「基础得不能再基础」的能力，为什么不像第 02 章那三个工具一样直接进内核？因为「基础」是策略判断，不是结构判断——数据分析 Agent 眼里的基础工具是执行代码画图表，编程 Agent 眼里是精确 diff。内核对「该有哪些工具」保持沉默，只保证「能长出工具」，这条界线一旦划下，就要用第一个扩展包身体力行。第 02 章的三个工具留在内核里是历史原因（当时还没有扩展机制），快照注释对此如实交代。</p>
+
+        <h3>3.2 五个切点是怎么定下来的：从后面六章倒推</h3>
+        <p>切点设计有一条铁律，写在 <code>extensions.ts</code> 的头注释里：<strong>宁缺毋滥</strong>——每多一个切点，内核行为就多一分不可预测（任何一个扩展都可能在那里改变行为），排查问题时要检查的地方也多一处。所以不能拍脑袋「多留几个总没错」，而要拿出需求清单来倒推。我们的需求清单就是后面六章：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>章节需求</th><th>需要在循环的什么位置介入</th><th>推出的切点 / 注册口</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>ch04 记忆：会话开始时把 AGENT.md 注入 system prompt</td><td>首次 run 前，一次</td><td><code>session_start</code></td></tr>
+              <tr><td>ch05 上下文压缩：历史过长时压缩后再发送</td><td>每次请求模型前</td><td><code>before_request</code></td></tr>
+              <tr><td>ch05 上下文校准/缓存观测：拿真实 usage 校准估算系数、打印缓存命中</td><td>每次响应后</td><td><code>after_response</code></td></tr>
+              <tr><td>ch06 权限：危险工具调用先经用户确认，可拒绝</td><td>每次工具执行前</td><td><code>before_tool</code></td></tr>
+              <tr><td>ch09 trace：记录每轮响应、token 用量、每次工具执行</td><td>每次响应后 + 每次工具执行后</td><td><code>after_response</code> + <code>after_tool</code></td></tr>
+              <tr><td>ch07 subagent：子 Agent 作为一个工具暴露给父 Agent</td><td>不需要切点</td><td><code>registerTool</code></td></tr>
+              <tr><td>ch08 MCP：把外部服务器的工具接进来</td><td>不需要切点</td><td><code>registerTool</code>（动态注册）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>五个切点就是这张表的右列去重后的全部——「后续所有章节都能零内核改动实现」的最小集合。反过来审视没开的口子：没有 <code>before_response</code>（篡改模型回复？没有任何一章需要，而且它会破坏「回复原样入历史」的纪律）；没有 <code>on_error</code>、<code>on_end</code>（现有规划用不上）。用不上的切点不开，这就是「宁缺毋滥」的操作化。</p>
+        <p>这张表还解释了一个容易被质疑的决定：<code>after_response</code> 和 <code>after_tool</code> 是纯观测切点，本章没有任何内置扩展用它们，「用不上的切点不开」怎么它们反而开了？因为它们的需求方分别在 ch05（<code>after_response</code>：上下文校准与缓存观测）与 ch09（<code>after_response</code> + <code>after_tool</code>：trace）——而内核冻结后<strong>无法补切点</strong>。切点必须由内核在循环的固定位置主动调用，这一行调用代码只能写在 <code>agent.ts</code> 里；冻结后想加，就得毁约改内核。所以判断标准不是「本章用不用」，而是「全书用不用」：ch05 与 ch09 都要看到每轮响应（ch09 还要看每次工具执行），这些口子就必须现在开好。同理还有下一小节的 usage。</p>
+
+        <h3>3.3 usage 透传：定稿前的最后一块拼图</h3>
+        <p>本章 <code>llm.ts</code> 有一处容易被忽略的小改动：<code>LLMResponse</code> 增加了可选的 <code>usage</code> 字段（<code>TokenUsage</code>：输入/输出 token 数、缓存命中数），两个 Provider 负责从各自端点的响应里解析填充。做过第 02 章练习 2-3 的同学会心一笑——这正是那道练习的正式版，快照在定稿时把它收编了。</p>
+        <p>为什么必须赶在本章做？把依赖清单摊开：第 05 章判断「上下文何时该压缩」，要看每轮真实的输入 token 数；第 05 章讲 prompt caching，要通过 <code>cacheReadTokens</code> 亲眼观测缓存命中；第 09 章 trace 与评测承诺输出「token 消耗」统计。三处依赖全在冻结之后，而 <code>LLMResponse</code> 是内核类型——<strong>冻结后无法加字段</strong>。如果现在不透传，第 05 章就只能在扩展里重新解析各端点的原始响应，适配层的意义荡然无存。于是它成了内核定稿前的最后一块拼图：不是本章要用，是全书要用、且只有现在能加。值得一提的是它设计成<em>可选</em>字段加<em>纯观测</em>语义——不填不影响任何行为，个别不返回 usage 的兼容端点也能正常工作，这让「加字段」不构成对既有行为的破坏。</p>
+
+        <h3>3.4 hook 异常的三档语义：一次「墨菲定律」演练</h3>
+        <p>接口设计的成色，往往不在正常路径，而在异常路径：<strong>扩展的 hook 抛了异常，内核怎么办？</strong>五个切点不能一刀切，因为它们出错时系统所处的状态不同。miniharness 按切点性质定了三档语义，作为冻结后的稳定承诺：</p>
+        <ul>
+          <li><strong>观测型（<code>after_response</code> / <code>after_tool</code>）：捕获、警告、继续。</strong>观测者无权搞垮被观测的系统——一个日志扩展写盘失败，凭什么让用户的任务失败？内核打印一行「hook 警告」（带扩展名，出错要报得出「谁干的」），循环照常。</li>
+          <li><strong>请求前（<code>session_start</code> / <code>before_request</code>）：异常上抛，终止本次 run。</strong>这两个窗口有个共同点：异常发生时，<em>对话历史是自洽的</em>——没有悬空的 tool_use、没有写了一半的状态，用户看到报错后可以安全重试。而且它们干的是注入记忆、压缩历史这种「结果正确性攸关」的活，静默吞掉异常继续跑，等于拿着可能残缺的上下文去请求模型。</li>
+          <li><strong>工具前（<code>before_tool</code>）：异常按 deny 处理，理由回填给模型。</strong>这是三档里最微妙的一档，值得单独推演。</li>
+        </ul>
+        <p>推演 <code>before_tool</code> 异常时的现场：模型的回复带着 tool_use 块，而且<strong>已经原样推入历史</strong>（第 02 章 4.3 节的纪律）。此刻若把异常一路上抛、终止 run，历史里就留下一个有 tool_use、永远等不到 tool_result 的 assistant 消息——第 02 章 2.4 节讲过协议规则：下一次请求会被端点以 400 拒绝，<strong>整个会话从此报废</strong>，用户重试也救不回来。所以内核把 hook 异常就地转成一次 deny：「hook 异常（扩展 "xxx"）：…」作为拦截理由，按「错误转字符串」惯例包成 tool_result 回填给模型。宁可拒掉一次调用，也不能让 tool_use 悬空。顺带看清一个区别：<strong>拦截（deny）本身不是异常</strong>，而是 before_tool 的正常返回值之一——第 06 章用户点「拒绝」就是一次正常的 deny；这里讨论的是 hook 代码自身崩溃这种意外，内核选择把意外也纳入 deny 通道，因为那是唯一不破坏协议完整性的出口。</p>
+
+        <h3>3.5 allowedTools：为第 07 章预留的一个参数</h3>
+        <p>内核定稿还带了一个小预留：<code>Agent</code> 构造器新增可选参数 <code>allowedTools?: string[]</code>——工具白名单，传入时本 Agent 只见到、只能执行名单内的工具，不传则全量可用。它的需求方也在冻结之后：第 07 章要造「只读子 Agent」（只许看、不许改的探索型子任务），到时只需 <code>new Agent(provider, system, ["read_file", "list_files"])</code>。这里如实交代一个取舍：白名单是<em>视野过滤</em>，不是独立的工具集——所有 Agent 实例共享同一张全局注册表，miniharness 明确不做 per-agent 注册表（每个 Agent 自带一套工具的隔离方案），那会让注册、分发、/help 全部复杂一档，与极简内核的定位相悖。第 07 章会再回到这个取舍。</p>
+
+        <h3>3.6 对照 Claude Code 与 pi</h3>
+        <p>miniharness 的三个注册口，在工业级 Agent 里都有成熟形态的对应物：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.2</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>registerTool</code></td><td>MCP 工具接入 + 内置工具集</td><td>同为「向模型下发工具定义、按名分发执行」；Claude Code 经 MCP 协议跨进程接入，我们是进程内注册（ch08 会补上 MCP）</td></tr>
+              <tr><td><code>registerHook</code>（五切点）</td><td>Hooks（PreToolUse / PostToolUse / SessionStart 等生命周期事件）</td><td>切点思路高度同构——PreToolUse 同样能拦截调用；Claude Code 的 hook 是配置驱动的外部命令（跨语言、跨进程），我们是进程内函数——教学取舍，换来的是能单步调试</td></tr>
+              <tr><td><code>registerCommand</code></td><td>斜杠命令（/help、/model…，支持自定义）</td><td>形态几乎一样：本地处理、不经过模型</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>与 pi 的对照则在整体哲学层面：pi 正是「极简内核 + 一切皆扩展」路线的生产级样本，也是本课目标形态的对标物（第 00 章介绍过）——内核只保循环、状态、Provider 抽象与扩展点，其余能力都长在外面。第 00 章说「学完 ch03 后回来读它的内核会格外有共鸣」，现在就是兑现的时刻：本章延伸阅读里放了入口，读的时候试着把它的每个模块对号入座到你刚写的 200 行 <code>extensions.ts</code> 上。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 02 章的 v0.1，本章快照的变化：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.1（ch02）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>目录结构</td><td><strong>重组</strong></td><td><code>src/</code> 平铺四文件 → 根级 <code>main.ts</code> + <code>kernel/</code> 四文件 + <code>extensions/</code>（第 00 章目标形态树自此成形）</td></tr>
+              <tr><td><code>kernel/extensions.ts</code></td><td><strong>新增</strong></td><td>扩展 API（本章主角）：三个注册口 + 五个 hook 切点 + 扩展加载器</td></tr>
+              <tr><td><code>extensions/file-tools/index.ts</code></td><td><strong>新增</strong></td><td>首个扩展包：edit_file / write_file 两个写盘工具</td></tr>
+              <tr><td><code>kernel/tools.ts</code></td><td>修改</td><td>写死的工具数组升级为 <code>registerTool</code> 注册表；工具实现逐字未动</td></tr>
+              <tr><td><code>kernel/agent.ts</code></td><td>修改</td><td>循环固定位置接入五个切点；构造器新增 <code>allowedTools</code> 白名单</td></tr>
+              <tr><td><code>kernel/llm.ts</code></td><td>修改</td><td>仅新增 usage 透传（<code>TokenUsage</code>），其余逐字沿用 ch02</td></tr>
+              <tr><td><code>main.ts</code></td><td>重写</td><td>加载扩展、<code>/</code> 命令分发、注册 /help；system prompt 补两句「改文件」行为约定</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout callout-info">
+          <p class="callout-title">本章代码块的绿色 + 行怎么读</p>
+          <p>对<strong>修改</strong>的文件（tools.ts / agent.ts / llm.ts），绿色 <code>+</code> 行标的是「相对 ch02 真实新增或改动的行」——这是 diff 教学法第一次名副其实；对<strong>新增</strong>的文件（extensions.ts / file-tools），整个文件都是新的，<code>+</code> 行沿用第 02 章的约定，标出每段最值得盯住的关键行。</p>
+        </div>
+
+        <h3>4.2 tools.ts：写死的数组升级为注册表</h3>
+        <p>第 02 章 4.6 节的注释预告过这次升级（「第 03 章会把这个写死的数组升级为可扩展的注册机制」）。三个工具的实现一行没动，动的只是文件末尾的组织方式——<code>Tool[]</code> 数组换成 <code>Map</code> 注册表：</p>
+        <figure class="code-block" data-lang="ts" data-add="6,8-12,14-17,19-20,22,27,29">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/tools.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 注册表：内核内外的工具都从这一个入口长出来 ----------
+// 第 02 章这里是一个写死的数组；本章升级为注册表——扩展通过 kernel/extensions.ts 的
+// registerTool 注册新工具，与内核自带工具完全同权：一样出现在每次请求的定义列表里，
+// 一样按名分发执行。「定义列表 + 按名分发」的结构本身没有变。
+
+const tools = new Map&lt;string, Tool&gt;();
+
+/** 注册一个工具。重名直接抛错——两个同名工具会让模型的调用变成抽奖，宁可启动即失败 */
+export function registerTool(tool: Tool): void {
+  if (tools.has(tool.def.name)) throw new Error(`工具 "${tool.def.name}" 已注册，不允许重名`);
+  tools.set(tool.def.name, tool);
+}
+
+// 内核自带的三个基础工具也走同一个注册入口：内核不给自己开特殊通道
+registerTool(readFileTool);
+registerTool(listFilesTool);
+registerTool(runCommandTool);
+
+/** 所有已注册工具的定义，随每次请求发给模型。每次现取而非缓存快照——
+ *  请求发出前注册的工具都能生效（第 08 章 MCP 的动态注册依赖这一点） */
+export function toolDefs(): ToolDef[] {
+  return [...tools.values()].map((t) =&gt; t.def);
+}
+
+/** 按名称执行工具。任何异常都转成字符串返回，让模型有机会自我纠正 */
+export async function runTool(name: string, input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const tool = tools.get(name);
+  if (!tool) {
+    return `错误：未知工具 "${name}"（可用工具：${[...tools.keys()].join("、")}）`;
+  }
+  try {
+    return await tool.run(input);
+  } catch (err) {
+    return `工具 ${name} 执行出错：${err instanceof Error ? err.message : String(err)}`;
+  }
+}</code></pre>
+        </figure>
+        <p>四个值得停留的细节：其一，<strong>重名直接抛错</strong>——两个同名工具注册进来，按名分发就成了抽奖，模型调用 <code>edit_file</code> 时执行哪个全凭运气，这种配置错误必须在启动期炸出来（第 7 节坑 3 会讲这背后的两种错误处理哲学）；其二，<strong>内核不给自己开特殊通道</strong>——自带的三个工具也老老实实调 <code>registerTool</code>，内核工具与扩展工具在注册表里完全同权；其三，<code>toolDefs()</code> <strong>每次现取而非缓存快照</strong>，注释指明了受益方：第 08 章 MCP 连上服务器后才知道有哪些工具，动态注册的工具要能立刻进入下一次请求；其四，对 <code>agent.ts</code> 而言这次升级是<strong>透明</strong>的——<code>toolDefs()</code> / <code>runTool()</code> 两个函数的签名分毫未变，「定义列表 + 按名分发」的结构还是第 02 章那个。</p>
+
+        <h3>4.3 extensions.ts（一）：hook 的类型——切点签名与裁决</h3>
+        <p>接下来精讲本章主角 <code>kernel/extensions.ts</code>——整个文件 200 行，我们分四段读完，第 5 节有完整文件。先看 hook 部分的类型定义，第 2、3 节讲过的概念在这里全部落成代码：</p>
+        <figure class="code-block" data-lang="ts" data-add="8-10,20,22,24,26,29">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 一次工具调用的描述：before_tool / after_tool 钩子的入参 */
+export interface ToolCall {
+  name: string;
+  input: Record&lt;string, unknown&gt;;
+}
+
+/** before_tool 钩子的裁决。不返回（undefined）视同放行且不改入参 */
+export type ToolDecision =
+  | { action: "allow"; input?: Record&lt;string, unknown&gt; } // 放行，可选改写入参
+  | { action: "deny"; reason: string }; // 拦截，reason 会按「错误转字符串」惯例回给模型
+
+/** 五个切点各自的钩子函数签名。全部允许返回 Promise：确认弹窗、落盘、网络请求都可能是异步的。
+ *
+ *  钩子抛异常时的语义（内核冻结后的稳定承诺，按切点性质区别对待）：
+ *  - session_start / before_request：异常上抛、终止本次 run——此刻对话历史仍是自洽的，用户可安全重试；
+ *  - before_tool：异常按「拒绝本次调用」处理——绝不能让 tool_use 悬空没有 tool_result，那会报废整个会话；
+ *  - after_response / after_tool：纯观测切点，异常只打印警告、循环继续——观测者无权搞垮被观测的系统 */
+export interface HookHandlers {
+  /** 会话开始（Agent 首次 run 前）执行一次：返回的文本会追加进 system prompt——第 04 章记忆（AGENT.md 注入）的落点 */
+  session_start: () =&gt; string | void | Promise&lt;string | void&gt;;
+  /** 每次请求模型前：返回新数组则**替换**对话历史。注意是替换持久状态而非发送副本——第 05 章上下文压缩的落点 */
+  before_request: (messages: ChatMessage[]) =&gt; ChatMessage[] | void | Promise&lt;ChatMessage[] | void&gt;;
+  /** 每次模型响应后：纯观测，不影响循环——第 09 章 trace 的落点之一 */
+  after_response: (res: LLMResponse) =&gt; void | Promise&lt;void&gt;;
+  /** 每次工具执行前：可拦截调用或改写入参——第 06 章权限确认的落点 */
+  before_tool: (call: ToolCall) =&gt; ToolDecision | void | Promise&lt;ToolDecision | void&gt;;
+  /** 每次工具执行后：纯观测，拿到的是实际执行的入参与结果（调用被拦截时工具并未执行，
+   *  output 为拦截错误文案）——第 09 章 trace 的落点之一 */
+  after_tool: (call: ToolCall &amp; { output: string }) =&gt; void | Promise&lt;void&gt;;
+}</code></pre>
+        </figure>
+        <p><code>HookHandlers</code> 一个接口装下五个切点的签名，第 2.3 节表格里的「权限梯度」在返回类型上一览无余：两个 <code>after_*</code> 返回 <code>void</code>（说了不算），<code>session_start</code> 返回追加文本，<code>before_request</code> 返回替换后的历史，<code>before_tool</code> 返回 <code>ToolDecision</code> 裁决。三处签名细节都是提前替未来章节着想：所有钩子允许返回 <code>Promise</code>（第 06 章的确认弹窗要等用户按键，必然异步）；所有「干预型」返回值都允许 <code>void</code>——不返回就是「维持现状」，让最常见的观测型扩展写起来最省事；<code>ToolDecision</code> 的 allow 分支还带可选的 <code>input</code>，允许扩展改写入参（第 06 章「用户手动修正命令再放行」的空间就在这里）。一句 TS 语法：<code>ToolCall &amp; { output: string }</code> 是<strong>交叉类型</strong>——在 ToolCall 的字段基础上再加一个 <code>output</code> 字段，after_tool 因此比 before_tool 多看到一样东西：执行结果。</p>
+
+        <h3>4.4 extensions.ts（二）：hook 的存储与五个内核调用点</h3>
+        <p>类型定义完，存储只有一小段——按切点分列的数组，外加一个警告工具函数：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-10">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export type HookPoint = keyof HookHandlers;
+
+/** 各切点的钩子列表，按注册先后顺序执行。source 记录钩子来自哪个扩展——出错时要能报出「谁干的」 */
+const hooks: { [P in HookPoint]: Array&lt;{ source: string; fn: HookHandlers[P] }&gt; } = {
+  session_start: [],
+  before_request: [],
+  after_response: [],
+  before_tool: [],
+  after_tool: [],
+};
+
+/** 观测型钩子出错只警告、不中断循环 */
+function warnHookError(point: HookPoint, source: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`[hook 警告] 扩展 "${source}" 的 ${point} 钩子执行出错（已忽略，继续运行）：${msg}`);
+}</code></pre>
+        </figure>
+        <p>每个钩子入库时都带着 <code>source</code>（来自哪个扩展）——多扩展共存时，出错必须能报出「谁干的」，否则用户只能逐个卸扩展排查。接着是内核调用侧：<code>agent.ts</code> 在循环的五个固定位置各调用一个 <code>run*</code> 函数。先看前三个：</p>
+        <figure class="code-block" data-lang="ts" data-add="7,17,24-28">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 依次执行 session_start 钩子，把各扩展贡献的片段追加到基础 system prompt 之后。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runSessionStart(baseSystem: string): Promise&lt;string&gt; {
+  const parts = [baseSystem];
+  for (const h of hooks.session_start) {
+    const extra = await h.fn();
+    if (extra) parts.push(extra);
+  }
+  return parts.join("\n\n");
+}
+
+/** 依次执行 before_request 钩子；每个钩子拿到的是前一个钩子改写后的结果（链式）。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runBeforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[]&gt; {
+  let current = messages;
+  for (const h of hooks.before_request) {
+    current = (await h.fn(current)) ?? current;
+  }
+  return current;
+}
+
+export async function runAfterResponse(res: LLMResponse): Promise&lt;void&gt; {
+  for (const h of hooks.after_response) {
+    try {
+      await h.fn(res);
+    } catch (err) {
+      warnHookError("after_response", h.source, err);
+    }
+  }
+}</code></pre>
+        </figure>
+        <p>三个函数，三种组合语义：<code>runSessionStart</code> 是<strong>追加</strong>——各扩展贡献的片段拼在基础 system prompt 之后，谁也覆盖不了谁；<code>runBeforeRequest</code> 是<strong>链式改写</strong>——每个钩子拿到的是前一个改写后的结果，<code>?? current</code> 让「不返回」自然等于「不改写」；<code>runAfterResponse</code> 是<strong>隔离执行</strong>——每个钩子独立 try/catch，一个观测者崩了不影响下一个，更不影响循环（3.4 节第一档语义的落地；<code>runAfterTool</code> 与它完全同构，不再贴出）。最微妙的 <code>runBeforeTool</code> 单独看：</p>
+        <figure class="code-block" data-lang="ts" data-add="9-14,16,17">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 依次执行 before_tool 钩子：任何一个 deny 立即终止（一票否决）；入参改写逐个叠加；
+ *  钩子自身抛异常按 deny 处理——宁可拒掉一次调用，也不能让 tool_use 悬空 */
+export async function runBeforeTool(
+  call: ToolCall,
+): Promise&lt;{ action: "allow"; input: Record&lt;string, unknown&gt; } | { action: "deny"; reason: string }&gt; {
+  let input = call.input;
+  for (const h of hooks.before_tool) {
+    let decision;
+    try {
+      decision = await h.fn({ name: call.name, input });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { action: "deny", reason: `hook 异常（扩展 "${h.source}"）：${msg}` };
+    }
+    if (!decision) continue;
+    if (decision.action === "deny") return decision;
+    if (decision.input) input = decision.input;
+  }
+  return { action: "allow", input };
+}</code></pre>
+        </figure>
+        <p>三条裁决规则浓缩在循环体里：<strong>一票否决</strong>——任何一个钩子 deny，立即短路返回，后面的钩子不再执行（权限扩展说不行，就没有商量余地）；<strong>改写叠加</strong>——多个钩子的入参改写依次生效，下一个钩子看到的是上一个改完的入参；<strong>异常即 deny</strong>——3.4 节推演过的第三档语义，catch 块把崩溃的钩子转成一次带「谁干的」的拦截，绝不让 tool_use 悬空。</p>
+
+        <h3>4.5 extensions.ts（三）：command 注册表</h3>
+        <p>命令是三个注册口里最简单的一个——它压根不经过模型，就是一张「名字 → 本地函数」的表：</p>
+        <figure class="code-block" data-lang="ts" data-add="8-11,20-23">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- command：REPL 命令注册表 ----------
+
+/** 命令实现：入参是命令名之后的整段文本，返回的字符串会打印到终端 */
+export type CommandRun = (args: string) =&gt; string | void | Promise&lt;string | void&gt;;
+
+const commands = new Map&lt;string, { run: CommandRun; description: string }&gt;();
+
+export function registerCommand(name: string, run: CommandRun, description = ""): void {
+  if (commands.has(name)) throw new Error(`命令 "/${name}" 已注册，不允许重名`);
+  commands.set(name, { run, description });
+}
+
+/** 已注册命令清单（/help 用） */
+export function listCommands(): Array&lt;{ name: string; description: string }&gt; {
+  return [...commands.entries()].map(([name, c]) =&gt; ({ name, description: c.description }));
+}
+
+/** 执行一条 REPL 命令。未知命令、执行出错都返回提示字符串——与工具的错误惯例一致 */
+export async function runCommand(name: string, args: string): Promise&lt;string&gt; {
+  const cmd = commands.get(name);
+  if (!cmd) {
+    const known = [...commands.keys()].map((n) =&gt; `/${n}`).join("、");
+    return `未知命令 /${name}（可用命令：${known || "无"}）`;
+  }
+  try {
+    return (await cmd.run(args)) ?? "";
+  } catch (err) {
+    return `命令 /${name} 执行出错：${err instanceof Error ? err.message : String(err)}`;
+  }
+}</code></pre>
+        </figure>
+        <p>结构与工具注册表如出一辙：注册重名抛错（启动期，炸得早）、执行出错转字符串（运行期，稳得住）——连「未知命令时附上可用清单」的写法都和 <code>runTool</code> 一个模子，只不过这份错误提示的读者从模型换成了人。一处对称的美感：整个 miniharness 对「名字打错了」的回应，从来都是把正确选项列给你看。</p>
+
+        <h3>4.6 extensions.ts（四）：ExtensionAPI 与加载器</h3>
+        <p>最后一段把三个注册口打包成扩展的对外契约：</p>
+        <figure class="code-block" data-lang="ts" data-add="5-9,12-15">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- ExtensionAPI 与扩展加载器 ----------
+
+/** 扩展能拿到的全部能力——刻意小：三个注册口，没有别的。
+ *  内核冻结后，这个接口就是内核与外界的全部契约 */
+export interface ExtensionAPI {
+  registerTool(def: ToolDef, run: (input: Record&lt;string, unknown&gt;) =&gt; Promise&lt;string&gt;): void;
+  registerHook&lt;P extends HookPoint&gt;(point: P, fn: HookHandlers[P]): void;
+  registerCommand(name: string, run: CommandRun, description?: string): void;
+}
+
+/** 一个扩展 = 名字 + 注册函数。register 允许 async——第 08 章 MCP 要先连上服务器才知道有哪些工具可注册 */
+export interface Extension {
+  name: string;
+  register(api: ExtensionAPI): void | Promise&lt;void&gt;;
+}
+
+/** 为一个扩展生成注册接口。按扩展生成而非全局共享，是为了给每个钩子记下来源（source）——
+ *  钩子出错时的警告与拒绝理由都要能报出「谁干的」 */
+function makeAPI(source: string): ExtensionAPI {
+  return {
+    registerTool: (def, run) =&gt; registerTool({ def, run }),
+    registerHook: (point, fn) =&gt; {
+      hooks[point].push({ source, fn });
+    },
+    registerCommand,
+  };
+}
+
+/** 按顺序加载扩展，返回已加载的扩展名列表。注册失败直接抛出——
+ *  这是启动期的配置错误，应当尽早炸出来；与运行期「错误转字符串」是两回事 */
+export async function loadExtensions(extensions: Extension[]): Promise&lt;string[]&gt; {
+  for (const ext of extensions) {
+    try {
+      await ext.register(makeAPI(ext.name));
+    } catch (err) {
+      throw new Error(`扩展 "${ext.name}" 注册失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return extensions.map((e) =&gt; e.name);
+}</code></pre>
+        </figure>
+        <p><code>ExtensionAPI</code> 刻意小到只有三个方法——冻结后它就是内核与外界的<em>全部</em>契约，接口越小，承诺越轻，越守得住。<code>Extension</code> 更简单：一个名字加一个 <code>register</code> 函数（允许 async——注释再次点名第 08 章 MCP：得先连上服务器才知道有哪些工具可注册）。<code>makeAPI</code> 有个容易看漏的设计：API 对象<strong>按扩展逐个生成</strong>而非全局共享一份，唯一目的就是把扩展名闭包进 <code>registerHook</code>——4.4 节那些「谁干的」报告，源头在这里。一句 TS 语法：<code>registerHook&lt;P extends HookPoint&gt;(point: P, fn: HookHandlers[P])</code> 用泛型把切点名与函数签名绑死——给 <code>"after_tool"</code> 传一个 before_tool 型的函数，编译器直接报错，写错切点的低级错误活不到运行时。</p>
+
+        <h3>4.7 agent.ts：五个切点各就各位</h3>
+        <p>回到你最熟悉的文件。第 02 章的循环骨架一行没动，本章只做两件事：在固定位置插入五个切点调用、给构造器加白名单。先看类的开头——两处新增：</p>
+        <figure class="code-block" data-lang="ts" data-add="1,2,7-9,12-17">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** session_start 钩子只在首次 run 前执行一次（一个 Agent 实例 = 一个会话） */
+  private started = false;
+
+  constructor(
+    private provider: LLMProvider,
+    private system: string,
+    /** 可选的工具白名单：传入时本 Agent 只见到、只能执行名单内的工具；
+     *  不传 = 全部注册工具可用。为第 07 章「只读子 Agent」预留 */
+    private allowedTools?: string[],
+  ) {}
+
+  /** 本 Agent 可用的工具定义（设置了白名单时按名过滤） */
+  private availableTools(): ToolDef[] {
+    const allowed = this.allowedTools;
+    const defs = toolDefs();
+    return allowed ? defs.filter((d) =&gt; allowed.includes(d.name)) : defs;
+  }</code></pre>
+        </figure>
+        <p><code>started</code> 标志保证 <code>session_start</code> 只在首次 run 前执行一次——「一个 Agent 实例 = 一个会话」，会话开始只有一次；<code>allowedTools</code> 是 3.5 节的预留参数，配套的 <code>availableTools()</code> 在下发工具定义时按名过滤。接着是 <code>run()</code> 的上半场，三个切点依次就位（绿色行即相对 ch02 的全部改动）：</p>
+        <figure class="code-block" data-lang="ts" data-add="3-7,12-14,19,22,23">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 处理一条用户输入，驱动循环直到模型给出最终文本回答 */
+  async run(userInput: string): Promise&lt;string&gt; {
+    // 切点 session_start：给扩展一次机会向 system prompt 追加内容（第 04 章 AGENT.md 记忆的落点）
+    if (!this.started) {
+      this.system = await runSessionStart(this.system);
+      this.started = true;
+    }
+
+    this.messages.push({ role: "user", content: userInput });
+
+    for (let turn = 0; turn &lt; MAX_TURNS; turn++) {
+      // 切点 before_request：扩展可改写对话历史（第 05 章上下文压缩的落点）。
+      // 注意替换的是 this.messages 本身——压缩必须作用于持久状态，只改发送副本毫无意义
+      this.messages = await runBeforeRequest(this.messages);
+
+      const res = await this.provider.chat({
+        system: this.system,
+        messages: this.messages,
+        tools: this.availableTools(),
+      });
+
+      // 切点 after_response：纯观测（第 09 章 trace 的落点），不影响循环行为
+      await runAfterResponse(res);</code></pre>
+        </figure>
+        <p>注意 <code>before_request</code> 那一行的写法：<code>this.messages = await runBeforeRequest(this.messages)</code>——改写结果赋回 <code>this.messages</code> 本身，而不是只把改写后的副本传给 <code>chat()</code>。注释说透了原因：压缩必须作用于<em>持久状态</em>。若只改发送副本，下一轮循环时原始的超长历史又原样回来，压缩等于白做。这行代码也是「历史只增不减」纪律的正式松动——第 02 章立的规矩，本章为第 05 章开了一道受控的门：只有这个切点、只在这个位置，扩展才有资格动历史。空 content 防御、原样入历史、end_turn 出口、max_tokens 提示——中间这些第 02 章讲透的段落逐字未变，直接跳到工具执行段，剩下两个切点在这里：</p>
+        <figure class="code-block" data-lang="ts" data-add="5-22">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>      // 逐个执行工具，结果通过 tool_use_id 与 tool_use 一一配对
+      const results: ContentBlock[] = [];
+      for (const tu of toolUses) {
+        printToolCall(tu);
+        // 白名单兜底：定义虽已过滤，但模型偶尔仍会调用未下发的工具名，须在执行侧再拦一道。
+        // 名单外的调用不执行、也不走 before_tool（它根本不该出现，无需请示扩展）
+        if (this.allowedTools &amp;&amp; !this.allowedTools.includes(tu.name)) {
+          const output = `错误：工具 "${tu.name}" 不在本 Agent 的允许工具清单内（可用：${this.allowedTools.join("、")}）`;
+          await runAfterTool({ name: tu.name, input: tu.input, output });
+          results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+          continue;
+        }
+        // 切点 before_tool：扩展可拦截调用或改写入参（第 06 章权限确认的落点）。
+        // 拦截不是异常：理由按「错误转字符串」惯例回给模型，让它换个做法
+        const verdict = await runBeforeTool({ name: tu.name, input: tu.input });
+        const input = verdict.action === "allow" ? verdict.input : tu.input;
+        const output =
+          verdict.action === "allow"
+            ? await runTool(tu.name, input)
+            : `错误：工具调用被拦截——${verdict.reason}`;
+        // 切点 after_tool：纯观测（第 09 章 trace 的落点），看到的是实际执行的入参与结果
+        await runAfterTool({ name: tu.name, input, output });
+        results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+      }</code></pre>
+        </figure>
+        <p>逐个执行、按 id 配对、攒成一条 user 消息回填——骨架还是第 02 章 4.5 节那个，新增的是两道关卡。<strong>白名单兜底</strong>先行：工具定义虽然已经过滤，但模型偶尔仍会「幻觉」出一个没下发的工具名（它可能从对话上下文里猜到工具存在），执行侧必须再拦一道；名单外的调用不走 <code>before_tool</code>——一个根本不该出现的调用，无需请示扩展。<strong>before_tool 裁决</strong>随后：allow 就用（可能被改写过的）<code>verdict.input</code> 执行，deny 则跳过执行、把理由包成错误字符串。两条路径殊途同归——无论执行、拦截还是白名单挡下，<strong>每个 tool_use 都得到一个 tool_result</strong>，协议完整性在任何分支下都不被破坏；<code>after_tool</code> 也在每条路径上都被调用，观测者不会漏看任何一次调用的结局。</p>
+
+        <h3>4.8 llm.ts：usage 透传——冻结前的最后一笔</h3>
+        <p><code>llm.ts</code> 相对 ch02 只新增一件事（其余逐字沿用）：把两个端点响应里的 token 用量解析成统一的 <code>TokenUsage</code>，挂在 <code>LLMResponse</code> 上：</p>
+        <figure class="code-block" data-lang="ts" data-add="7-11,13">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 一次请求的 token 用量。cacheReadTokens 是命中 prompt cache 的输入 token 数（计费打折的
+ *  部分），仅部分平台提供。注意两家口径不同：DeepSeek 的 prompt_tokens **已包含**命中部分，
+ *  而 Anthropic 的 input_tokens **不含** cache_read_input_tokens（估算上下文总量时需相加）。
+ *  这是第 05 章判断压缩时机、第 09 章 trace 与评测统计消耗的数据
+ *  来源——内核冻结后无法再加字段，所以在定稿前把它透传出来。个别兼容端点不返回 usage，
+ *  故整体可选 */
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+}
+
+export interface LLMResponse { content: ContentBlock[]; stopReason: StopReason; usage?: TokenUsage }</code></pre>
+        </figure>
+        <p>注释里那句「两家口径不同」是适配层又一次挣工资的地方：DeepSeek 的 <code>prompt_tokens</code> 已包含缓存命中部分，Anthropic 的 <code>input_tokens</code> 不含 <code>cache_read_input_tokens</code>——第 05 章拿它估算上下文总量时必须知道这个差异，现在先记下。解析侧两个 Provider 对称，看 OpenAI 兼容这边（Anthropic 侧的 <code>mapAnthropicUsage</code> 同构，见快照）：</p>
+        <figure class="code-block" data-lang="ts" data-add="3-5">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>interface OAIResponse {
+  choices: Array&lt;{ message: { content: string | null; tool_calls?: OAIToolCall[] }; finish_reason: string }&gt;;
+  // prompt_cache_hit_tokens 是 DeepSeek 对 OpenAI 格式的扩展字段（缓存命中的输入 token 数），
+  // 其他平台没有该字段时映射结果里省略 cacheReadTokens 即可
+  usage?: { prompt_tokens: number; completion_tokens: number; prompt_cache_hit_tokens?: number };
+}</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** OpenAI 格式的 usage 字段 → 内部 TokenUsage */
+function mapOAIUsage(u?: OAIResponse["usage"]): TokenUsage | undefined {
+  if (!u) return undefined;
+  const usage: TokenUsage = { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens };
+  if (u.prompt_cache_hit_tokens !== undefined) usage.cacheReadTokens = u.prompt_cache_hit_tokens;
+  return usage;
+}</code></pre>
+        </figure>
+        <p>两个 <code>chat()</code> 的 <code>return</code> 语句各多带一个 <code>usage</code> 字段，改动全貌就这么大。一个口径说明：ch01 / ch02 快照的 <code>llm.ts</code> <strong>不会回改</strong>——每章快照是历史定格，第 02 章正文与其快照的逐字一致不受影响；做过练习 2-3 的同学手里那份「自己加的 usage」，正式版从本章快照起生效。</p>
+
+        <h3>4.9 file-tools：第一个扩展包，也是你写扩展的模板</h3>
+        <p>内核讲完，看它长出的第一个器官。<code>extensions/file-tools/index.ts</code> 的头注释先把「为什么不进内核」再钉一遍：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts（头注释节选）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/file-tools/index.ts —— 首个内置扩展包：edit_file / write_file（第 03 章新增）
+//
+// 扩展机制的第一次实战：给模型补上「改文件」的能力，而 kernel/ 一行未动。
+// 为什么这两个工具不进内核？内核只保证「能长出工具」，不预设「该有哪些工具」——
+// 第 02 章的三个基础工具进内核是历史原因（当时还没有扩展机制），从本章起，
+// 一切新能力都以扩展交付。这个文件同时是你日后写自己扩展的模板。</code></pre>
+        </figure>
+        <p><code>edit_file</code> 的工具定义与两个失败分支已在 2.1 节精讲过（description 三句话、0 次 / 多次匹配的补救指引），这里补上执行函数的其余部分。前半是层层校验——每一层都是「错误转字符串 + 给指引」：</p>
+        <figure class="code-block" data-lang="ts" data-add="6-9,15,23-24">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>async function runEditFile(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const p = input.path;
+  const oldStr = input.old_string;
+  const newStr = input.new_string;
+  // 沿用内核工具的惯例：入参问题、可预见的失败都返回错误字符串，交给模型自我纠正
+  if (typeof p !== "string" || p === "") return "错误：path 参数必须是非空字符串";
+  if (typeof oldStr !== "string" || oldStr === "") return "错误：old_string 参数必须是非空字符串";
+  if (typeof newStr !== "string") return "错误：new_string 参数必须是字符串（可为空字符串）";
+  if (oldStr === newStr) return "错误：old_string 与 new_string 相同，无需替换";
+
+  let info;
+  try {
+    info = await stat(p);
+  } catch {
+    return `错误：文件 ${p} 不存在。若要新建文件请改用 write_file`;
+  }
+  if (info.isDirectory()) return `错误：${p} 是目录，不能编辑`;
+  if (info.size &gt; MAX_FILE_BYTES) {
+    return `错误：文件过大（${info.size} 字节，上限 ${MAX_FILE_BYTES} 字节），拒绝整体读写。建议改用 run_command 处理`;
+  }
+
+  const content = await readFile(p, "utf-8");
+  // 用 split 数出现次数：0 次改不了，多于 1 次不知道该改哪处，都如实告诉模型该怎么补救
+  const count = content.split(oldStr).length - 1;</code></pre>
+        </figure>
+        <p>「文件不存在→指路 write_file」「是目录→说明不能编辑」——每个分支都在替模型规划下一步。数出现次数用的是 <code>split(oldStr).length - 1</code>：把内容按 <code>oldStr</code> 切开，段数减一就是出现次数，简单可靠。校验全部通过（恰好 1 次匹配）后，真正的写入只有两行，但这两行藏着本章最值得记住的一个坑：</p>
+        <figure class="code-block" data-lang="ts" data-add="3">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 不用 String.replace：它会把 new_string 里的 $$、$&amp; 等解释为特殊替换模式，悄悄写错内容。
+  // split/join 保证逐字写入（上面已校验恰好 1 处匹配，两者语义等价）
+  await writeFile(p, content.split(oldStr).join(newStr), "utf-8");
+  return `已完成修改：${p} 中的 1 处 old_string 已替换为 new_string`;
+}</code></pre>
+        </figure>
+        <p>直觉写法是 <code>content.replace(oldStr, newStr)</code>——而它是错的：<code>String.replace</code> 会把替换文本里的 <code>$$</code>、<code>$&amp;</code> 等解释为特殊模式，<strong>悄悄写错文件内容</strong>。这不是假想敌，本课快照的第一版就真踩了，被技术审校用实测抓出来才改掉——完整案情放在第 7 节坑 1，那是全章最值得细读的一个坑。<code>split/join</code> 对两段字符串都不做任何解释，才是真正的逐字替换。</p>
+        <p><code>write_file</code> 就朴素多了：创建或整体覆盖，父目录不存在则自动创建。唯一的心思花在返回值上：</p>
+        <figure class="code-block" data-lang="ts" data-add="2,11-14">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 记录文件是否已存在：只为把「创建」和「覆盖」如实告诉模型（覆盖是更危险的动作）
+  let existed = false;
+  try {
+    const info = await stat(p);
+    if (info.isDirectory()) return `错误：${p} 是已存在的目录，不能作为文件写入`;
+    existed = true;
+  } catch {
+    // 文件不存在：正常的新建场景
+  }
+
+  await mkdir(path.dirname(p), { recursive: true });
+  await writeFile(p, content, "utf-8");
+  const bytes = Buffer.byteLength(content, "utf-8");
+  return existed ? `已覆盖写入 ${p}（${bytes} 字节）` : `已创建 ${p}（${bytes} 字节）`;</code></pre>
+        </figure>
+        <p>为什么费两次 <code>stat</code> 的功夫区分「已创建」和「已覆盖写入」？因为覆盖是更危险的动作——它丢弃了文件原有内容。把这件事如实告诉模型，它才可能在覆盖了不该覆盖的文件时意识到问题、主动补救。工具的返回值不只是「成功/失败」，也是模型的行动记录。文件末尾是扩展入口——全文件唯一「像扩展机制」的地方：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-10">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 扩展入口 ----------
+
+/** 扩展的全部对外形态：一个名字 + 一个 register。加载时内核会把 ExtensionAPI 递进来 */
+const fileTools: Extension = {
+  name: "file-tools",
+  register(api) {
+    api.registerTool(editFileDef, runEditFile);
+    api.registerTool(writeFileDef, runWriteFile);
+  },
+};
+
+export default fileTools;</code></pre>
+        </figure>
+        <p>就这么多：135 行的文件里，与「扩展机制」相关的只有末尾十来行，其余全是普普通通的工具实现。这正是好扩展机制的样子——<strong>机制本身几乎隐形</strong>，扩展作者的精力全花在业务逻辑上。你日后写自己的扩展，照抄这个形状即可：定义、实现、入口，三段式。</p>
+
+        <h3>4.10 main.ts：加载扩展与命令分发</h3>
+        <p>入口依旧刻意保持「薄」，本章多了两件接线活。第一件，启动时加载扩展、注册 /help：</p>
+        <figure class="code-block" data-lang="ts" data-add="7,10-18">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 想给 miniharness 添能力？写一个扩展、加进这个数组，内核一行不用动——这就是本章的全部要点。
+  // 后续章节的 memory / context / permissions… 都会排进这份清单。
+  // 注册失败（扩展初始化出错、工具/命令重名…）是启动期配置错误：启动即失败，
+  // 但只打印 message、不甩堆栈吓人——与下面缺 API key 的处理同一姿势
+  let loaded: string[];
+  try {
+    loaded = await loadExtensions([fileTools]);
+
+    // /help 是 registerCommand 的最小演示。入口与扩展走的是同一个注册口：内核对谁都不特殊
+    registerCommand(
+      "help",
+      () =&gt; {
+        const tools = toolDefs().map((d) =&gt; `  ${d.name} —— ${d.description.split("。")[0]}`);
+        const cmds = listCommands().map((c) =&gt; `  /${c.name} —— ${c.description}`);
+        return [`已注册工具（${tools.length} 个）：`, ...tools, "", `已注册命令（${cmds.length} 个）：`, ...cmds].join("\n");
+      },
+      "列出已注册的工具与命令",
+    );</code></pre>
+        </figure>
+        <p>头注释第一行值得抄在墙上：<strong>写一个扩展、加进这个数组，内核一行不用动——这就是本章的全部要点</strong>。后续章节的 memory / context / permissions 都会排进 <code>loadExtensions([...])</code> 这份清单，你的自定义扩展也是。/help 的实现顺便示范了「入口与扩展同权」：它调用的 <code>registerCommand</code> 和扩展拿到的是同一个函数，内核对谁都不特殊。第二件接线活在 REPL 循环里——把 <code>/</code> 开头的输入分发给命令表：</p>
+        <figure class="code-block" data-lang="ts" data-add="2-9">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    // 以 / 开头的输入是 REPL 命令：Harness 本地处理，不经过模型、不产生 API 费用
+    if (input.startsWith("/")) {
+      const space = input.indexOf(" ");
+      const name = space === -1 ? input.slice(1) : input.slice(1, space);
+      const args = space === -1 ? "" : input.slice(space + 1).trim();
+      const out = await runCommand(name, args);
+      if (out !== "") console.log(`\n${out}\n`);
+      continue;
+    }</code></pre>
+        </figure>
+        <p>解析很朴素：取 <code>/</code> 后到第一个空格为命令名，其余是参数，交给 <code>runCommand</code>。注意首行注释——命令<strong>不经过模型、不产生 API 费用</strong>，这是命令与工具的本质区别：工具是模型的手，命令是用户的快捷键。另外 system prompt 也补了两句「可以修改文件」「修改前先读取原内容」的行为约定（完整文件见快照），与 <code>edit_file</code> description 里「先用 read_file 查看」形成呼应——行为调教的系统方法是第 04 章的主题，这里点到为止。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 extensions.ts 完整代码</h3>
+        <p>把第 4 节的四段拼回完整文件。全文 200 行，默认展示到 hook 类型定义结束，点击底部按钮展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="47">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions.ts —— 极简扩展 API（第 03 章新增，内核的最后一块拼图）
+//
+// 本章之后内核冻结：进阶篇每一章的能力（记忆、上下文压缩、权限、subagent、MCP、trace）
+// 都只能从这里的三个注册口长出来，kernel/ 下的文件不再改动。三个注册口对应扩展
+// 影响 Agent 的三种方式：
+//   registerTool    —— 给模型新的「手」（本章 file-tools；第 07 章 subagent、第 08 章 MCP）；
+//   registerHook    —— 在 agent loop 的五个固定切点观察或干预（第 04/05/06/09 章）；
+//   registerCommand —— 给用户新的 REPL 命令（/help 等；纯 Harness 侧，不经过模型）。
+//
+// 设计权衡：hook 切点宁缺毋滥——每多一个切点，内核行为就多一分不可预测。
+// 下面五个切点是「后续所有章节都能零内核改动实现」的最小集合，推导过程见第 03 章正文。
+
+import type { ChatMessage, LLMResponse, ToolDef } from "./llm.js";
+import { registerTool } from "./tools.js";
+
+// ---------- hook：agent loop 上的五个固定切点 ----------
+
+/** 一次工具调用的描述：before_tool / after_tool 钩子的入参 */
+export interface ToolCall {
+  name: string;
+  input: Record&lt;string, unknown&gt;;
+}
+
+/** before_tool 钩子的裁决。不返回（undefined）视同放行且不改入参 */
+export type ToolDecision =
+  | { action: "allow"; input?: Record&lt;string, unknown&gt; } // 放行，可选改写入参
+  | { action: "deny"; reason: string }; // 拦截，reason 会按「错误转字符串」惯例回给模型
+
+/** 五个切点各自的钩子函数签名。全部允许返回 Promise：确认弹窗、落盘、网络请求都可能是异步的。
+ *
+ *  钩子抛异常时的语义（内核冻结后的稳定承诺，按切点性质区别对待）：
+ *  - session_start / before_request：异常上抛、终止本次 run——此刻对话历史仍是自洽的，用户可安全重试；
+ *  - before_tool：异常按「拒绝本次调用」处理——绝不能让 tool_use 悬空没有 tool_result，那会报废整个会话；
+ *  - after_response / after_tool：纯观测切点，异常只打印警告、循环继续——观测者无权搞垮被观测的系统 */
+export interface HookHandlers {
+  /** 会话开始（Agent 首次 run 前）执行一次：返回的文本会追加进 system prompt——第 04 章记忆（AGENT.md 注入）的落点 */
+  session_start: () =&gt; string | void | Promise&lt;string | void&gt;;
+  /** 每次请求模型前：返回新数组则**替换**对话历史。注意是替换持久状态而非发送副本——第 05 章上下文压缩的落点 */
+  before_request: (messages: ChatMessage[]) =&gt; ChatMessage[] | void | Promise&lt;ChatMessage[] | void&gt;;
+  /** 每次模型响应后：纯观测，不影响循环——第 09 章 trace 的落点之一 */
+  after_response: (res: LLMResponse) =&gt; void | Promise&lt;void&gt;;
+  /** 每次工具执行前：可拦截调用或改写入参——第 06 章权限确认的落点 */
+  before_tool: (call: ToolCall) =&gt; ToolDecision | void | Promise&lt;ToolDecision | void&gt;;
+  /** 每次工具执行后：纯观测，拿到的是实际执行的入参与结果（调用被拦截时工具并未执行，
+   *  output 为拦截错误文案）——第 09 章 trace 的落点之一 */
+  after_tool: (call: ToolCall &amp; { output: string }) =&gt; void | Promise&lt;void&gt;;
+}
+
+export type HookPoint = keyof HookHandlers;
+
+/** 各切点的钩子列表，按注册先后顺序执行。source 记录钩子来自哪个扩展——出错时要能报出「谁干的」 */
+const hooks: { [P in HookPoint]: Array&lt;{ source: string; fn: HookHandlers[P] }&gt; } = {
+  session_start: [],
+  before_request: [],
+  after_response: [],
+  before_tool: [],
+  after_tool: [],
+};
+
+/** 观测型钩子出错只警告、不中断循环 */
+function warnHookError(point: HookPoint, source: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`[hook 警告] 扩展 "${source}" 的 ${point} 钩子执行出错（已忽略，继续运行）：${msg}`);
+}
+
+// ---------- 内核调用侧：agent.ts 在循环的固定位置调用下面五个函数 ----------
+
+/** 依次执行 session_start 钩子，把各扩展贡献的片段追加到基础 system prompt 之后。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runSessionStart(baseSystem: string): Promise&lt;string&gt; {
+  const parts = [baseSystem];
+  for (const h of hooks.session_start) {
+    const extra = await h.fn();
+    if (extra) parts.push(extra);
+  }
+  return parts.join("\n\n");
+}
+
+/** 依次执行 before_request 钩子；每个钩子拿到的是前一个钩子改写后的结果（链式）。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runBeforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[]&gt; {
+  let current = messages;
+  for (const h of hooks.before_request) {
+    current = (await h.fn(current)) ?? current;
+  }
+  return current;
+}
+
+export async function runAfterResponse(res: LLMResponse): Promise&lt;void&gt; {
+  for (const h of hooks.after_response) {
+    try {
+      await h.fn(res);
+    } catch (err) {
+      warnHookError("after_response", h.source, err);
+    }
+  }
+}
+
+/** 依次执行 before_tool 钩子：任何一个 deny 立即终止（一票否决）；入参改写逐个叠加；
+ *  钩子自身抛异常按 deny 处理——宁可拒掉一次调用，也不能让 tool_use 悬空 */
+export async function runBeforeTool(
+  call: ToolCall,
+): Promise&lt;{ action: "allow"; input: Record&lt;string, unknown&gt; } | { action: "deny"; reason: string }&gt; {
+  let input = call.input;
+  for (const h of hooks.before_tool) {
+    let decision;
+    try {
+      decision = await h.fn({ name: call.name, input });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { action: "deny", reason: `hook 异常（扩展 "${h.source}"）：${msg}` };
+    }
+    if (!decision) continue;
+    if (decision.action === "deny") return decision;
+    if (decision.input) input = decision.input;
+  }
+  return { action: "allow", input };
+}
+
+export async function runAfterTool(call: ToolCall &amp; { output: string }): Promise&lt;void&gt; {
+  for (const h of hooks.after_tool) {
+    try {
+      await h.fn(call);
+    } catch (err) {
+      warnHookError("after_tool", h.source, err);
+    }
+  }
+}
+
+// ---------- command：REPL 命令注册表 ----------
+
+/** 命令实现：入参是命令名之后的整段文本，返回的字符串会打印到终端 */
+export type CommandRun = (args: string) =&gt; string | void | Promise&lt;string | void&gt;;
+
+const commands = new Map&lt;string, { run: CommandRun; description: string }&gt;();
+
+export function registerCommand(name: string, run: CommandRun, description = ""): void {
+  if (commands.has(name)) throw new Error(`命令 "/${name}" 已注册，不允许重名`);
+  commands.set(name, { run, description });
+}
+
+/** 已注册命令清单（/help 用） */
+export function listCommands(): Array&lt;{ name: string; description: string }&gt; {
+  return [...commands.entries()].map(([name, c]) =&gt; ({ name, description: c.description }));
+}
+
+/** 执行一条 REPL 命令。未知命令、执行出错都返回提示字符串——与工具的错误惯例一致 */
+export async function runCommand(name: string, args: string): Promise&lt;string&gt; {
+  const cmd = commands.get(name);
+  if (!cmd) {
+    const known = [...commands.keys()].map((n) =&gt; `/${n}`).join("、");
+    return `未知命令 /${name}（可用命令：${known || "无"}）`;
+  }
+  try {
+    return (await cmd.run(args)) ?? "";
+  } catch (err) {
+    return `命令 /${name} 执行出错：${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+// ---------- ExtensionAPI 与扩展加载器 ----------
+
+/** 扩展能拿到的全部能力——刻意小：三个注册口，没有别的。
+ *  内核冻结后，这个接口就是内核与外界的全部契约 */
+export interface ExtensionAPI {
+  registerTool(def: ToolDef, run: (input: Record&lt;string, unknown&gt;) =&gt; Promise&lt;string&gt;): void;
+  registerHook&lt;P extends HookPoint&gt;(point: P, fn: HookHandlers[P]): void;
+  registerCommand(name: string, run: CommandRun, description?: string): void;
+}
+
+/** 一个扩展 = 名字 + 注册函数。register 允许 async——第 08 章 MCP 要先连上服务器才知道有哪些工具可注册 */
+export interface Extension {
+  name: string;
+  register(api: ExtensionAPI): void | Promise&lt;void&gt;;
+}
+
+/** 为一个扩展生成注册接口。按扩展生成而非全局共享，是为了给每个钩子记下来源（source）——
+ *  钩子出错时的警告与拒绝理由都要能报出「谁干的」 */
+function makeAPI(source: string): ExtensionAPI {
+  return {
+    registerTool: (def, run) =&gt; registerTool({ def, run }),
+    registerHook: (point, fn) =&gt; {
+      hooks[point].push({ source, fn });
+    },
+    registerCommand,
+  };
+}
+
+/** 按顺序加载扩展，返回已加载的扩展名列表。注册失败直接抛出——
+ *  这是启动期的配置错误，应当尽早炸出来；与运行期「错误转字符串」是两回事 */
+export async function loadExtensions(extensions: Extension[]): Promise&lt;string[]&gt; {
+  for (const ext of extensions) {
+    try {
+      await ext.register(makeAPI(ext.name));
+    } catch (err) {
+      throw new Error(`扩展 "${ext.name}" 注册失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return extensions.map((e) =&gt; e.name);
+}</code></pre>
+        </figure>
+
+        <h3>5.2 file-tools 完整代码</h3>
+        <p>首个扩展包全文 135 行，默认展示头注释与 edit_file 定义，点击展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="39">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/file-tools/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/file-tools/index.ts —— 首个内置扩展包：edit_file / write_file（第 03 章新增）
+//
+// 扩展机制的第一次实战：给模型补上「改文件」的能力，而 kernel/ 一行未动。
+// 为什么这两个工具不进内核？内核只保证「能长出工具」，不预设「该有哪些工具」——
+// 第 02 章的三个基础工具进内核是历史原因（当时还没有扩展机制），从本章起，
+// 一切新能力都以扩展交付。这个文件同时是你日后写自己扩展的模板。
+//
+// 安全提示：两个工具都会直接写入你的真实磁盘，而权限确认层要到第 06 章才有。
+// 与 run_command 一样，请只在可信目录、且有版本管理（如 git）可回滚的项目里使用。
+
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import * as path from "node:path";
+import type { Extension } from "../../kernel/extensions.js";
+import type { ToolDef } from "../../kernel/llm.js";
+
+/** edit_file 拒改阈值（字节）：与内核 read_file 的拒读阈值同一量级，超大文件不做整体读写 */
+const MAX_FILE_BYTES = 256 * 1024;
+
+// ---------- 工具一：edit_file（精确字符串替换） ----------
+// 「old_string 必须唯一」是这个工具的灵魂：宁可报错让模型补足上下文重试，
+// 也不能猜测用户想改哪一处——改错地方比改不了危害大得多。Claude Code 的
+// Edit 工具用的是同一套约束。
+
+const editFileDef: ToolDef = {
+  name: "edit_file",
+  description:
+    "对文本文件做精确修改：把文件中唯一出现的 old_string 整体替换为 new_string。" +
+    "old_string 必须与文件现有内容逐字符一致、且在文件中只出现一次，否则返回错误。" +
+    "修改前请先用 read_file 查看文件当前内容。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "要修改的文件路径" },
+      old_string: { type: "string", description: "要被替换的原文，必须在文件中唯一出现" },
+      new_string: { type: "string", description: "替换后的新文本，可为空字符串（表示删除 old_string）" },
+    },
+    required: ["path", "old_string", "new_string"],
+  },
+};
+
+async function runEditFile(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const p = input.path;
+  const oldStr = input.old_string;
+  const newStr = input.new_string;
+  // 沿用内核工具的惯例：入参问题、可预见的失败都返回错误字符串，交给模型自我纠正
+  if (typeof p !== "string" || p === "") return "错误：path 参数必须是非空字符串";
+  if (typeof oldStr !== "string" || oldStr === "") return "错误：old_string 参数必须是非空字符串";
+  if (typeof newStr !== "string") return "错误：new_string 参数必须是字符串（可为空字符串）";
+  if (oldStr === newStr) return "错误：old_string 与 new_string 相同，无需替换";
+
+  let info;
+  try {
+    info = await stat(p);
+  } catch {
+    return `错误：文件 ${p} 不存在。若要新建文件请改用 write_file`;
+  }
+  if (info.isDirectory()) return `错误：${p} 是目录，不能编辑`;
+  if (info.size &gt; MAX_FILE_BYTES) {
+    return `错误：文件过大（${info.size} 字节，上限 ${MAX_FILE_BYTES} 字节），拒绝整体读写。建议改用 run_command 处理`;
+  }
+
+  const content = await readFile(p, "utf-8");
+  // 用 split 数出现次数：0 次改不了，多于 1 次不知道该改哪处，都如实告诉模型该怎么补救
+  const count = content.split(oldStr).length - 1;
+  if (count === 0) {
+    return (
+      `错误：在 ${p} 中找不到 old_string。请先用 read_file 查看当前内容——` +
+      `old_string 必须与文件内容逐字符一致（包括空格、换行与缩进）。` +
+      `另外注意：Windows 文件常用 CRLF（\\r\\n）行尾，跨行匹配失败时请检查换行符差异`
+    );
+  }
+  if (count &gt; 1) {
+    return (
+      `错误：old_string 在 ${p} 中出现了 ${count} 处，无法确定要改哪一处。` +
+      `请在 old_string 里带上前后几行内容作为上下文，使其唯一`
+    );
+  }
+  // 不用 String.replace：它会把 new_string 里的 $$、$&amp; 等解释为特殊替换模式，悄悄写错内容。
+  // split/join 保证逐字写入（上面已校验恰好 1 处匹配，两者语义等价）
+  await writeFile(p, content.split(oldStr).join(newStr), "utf-8");
+  return `已完成修改：${p} 中的 1 处 old_string 已替换为 new_string`;
+}
+
+// ---------- 工具二：write_file（创建或整体覆盖） ----------
+
+const writeFileDef: ToolDef = {
+  name: "write_file",
+  description:
+    "创建新文件，或用给定内容整体覆盖已有文件；父目录不存在时自动创建。" +
+    "适合新建文件或整文件重写；对已有文件做局部修改请优先使用 edit_file。" +
+    "覆盖会丢弃文件原有内容，使用前确认路径正确。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "要写入的文件路径" },
+      content: { type: "string", description: "文件的完整内容（UTF-8 文本）" },
+    },
+    required: ["path", "content"],
+  },
+};
+
+async function runWriteFile(input: Record&lt;string, unknown&gt;): Promise&lt;string&gt; {
+  const p = input.path;
+  const content = input.content;
+  if (typeof p !== "string" || p === "") return "错误：path 参数必须是非空字符串";
+  if (typeof content !== "string") return "错误：content 参数必须是字符串";
+
+  // 记录文件是否已存在：只为把「创建」和「覆盖」如实告诉模型（覆盖是更危险的动作）
+  let existed = false;
+  try {
+    const info = await stat(p);
+    if (info.isDirectory()) return `错误：${p} 是已存在的目录，不能作为文件写入`;
+    existed = true;
+  } catch {
+    // 文件不存在：正常的新建场景
+  }
+
+  await mkdir(path.dirname(p), { recursive: true });
+  await writeFile(p, content, "utf-8");
+  const bytes = Buffer.byteLength(content, "utf-8");
+  return existed ? `已覆盖写入 ${p}（${bytes} 字节）` : `已创建 ${p}（${bytes} 字节）`;
+}
+
+// ---------- 扩展入口 ----------
+
+/** 扩展的全部对外形态：一个名字 + 一个 register。加载时内核会把 ExtensionAPI 递进来 */
+const fileTools: Extension = {
+  name: "file-tools",
+  register(api) {
+    api.registerTool(editFileDef, runEditFile);
+    api.registerTool(writeFileDef, runWriteFile);
+  },
+};
+
+export default fileTools;</code></pre>
+        </figure>
+
+        <h3>5.3 运行步骤</h3>
+        <p>与第 02 章完全相同的三步（<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量 → <code>npm start</code>），bash 与 PowerShell 双写法、各平台 Base URL 速查表见快照 <code>README.md</code> 或第 02 章 5.2 节，不再重复。本章唯一要重读的是安全提示——它比第 02 章更有分量了：</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">运行本章代码前，先读安全提示</p>
+          <p>本章快照里已经有<strong>三个能改动你机器的工具</strong>：<code>run_command</code> 会执行模型给出的任意命令，<code>edit_file</code> / <code>write_file</code> 会直接修改、覆盖真实磁盘上的文件——而权限确认层要到第 06 章才有。请只在你信任的、<strong>且有版本管理（如 git）可回滚</strong>的目录里运行本程序，不要让它处理来路不明的文件内容，也不要在生产机器上使用。工具 description 中的谨慎提示只是「君子约定」，不是硬约束——硬约束是第 06 章的主题。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>与第 02 章同一量级：一次典型问答触发 2~5 轮模型调用，用 <code>claude-sonnet-5</code> 约 0.01~0.05 美元，DeepSeek 等低价模型约为其十分之一到几十分之一。本章的新省钱知识点：<code>/help</code> 这类 REPL 命令完全在本地执行，<strong>不消耗任何 token</strong>。</p>
+        </div>
+
+        <h3>5.4 运行演示</h3>
+        <p>下面是本章验收任务的一次<strong>真实运行记录</strong>：Windows 下接入 DeepSeek（<code>deepseek-chat</code>），工作目录是一个两文件的迷你笔记项目 mini-notes（<code>notes.js</code> + <code>package.json</code>）。三步演示依次覆盖三个注册口中的两个：/help（command）、让 Agent 改文件与建文件（tool）：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">PowerShell — npx tsx main.ts（code/ch03-v0.2）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">npx tsx main.ts</span>
+
+miniharness v0.2 —— 工具系统与扩展机制（模型：openai / deepseek-chat）
+已加载扩展：file-tools。输入你的问题，/help 查看工具与命令，exit / quit 退出。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/help</span>
+
+已注册工具（5 个）：
+  read_file —— 读取指定路径的文本文件并返回内容，适合查看源代码、配置文件等
+  list_files —— 递归列出目录下的文件与子目录（自动跳过 node_modules、.git 等），目录以 / 结尾
+  run_command —— 在系统 shell 中执行一条命令，返回 stdout 与 stderr（30 秒超时）
+  edit_file —— 对文本文件做精确修改：把文件中唯一出现的 old_string 整体替换为 new_string
+  write_file —— 创建新文件，或用给定内容整体覆盖已有文件；父目录不存在时自动创建
+
+已注册命令（1 个）：
+  /help —— 列出已注册的工具与命令
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">notes.js 里的 addNote 把新笔记加到了数组开头，请用最小改动改成追加到数组末尾</span>
+<span class="t-dim">  ⚙ read_file {"path":"notes.js"}</span>
+<span class="t-dim">  ⚙ edit_file {"path":"notes.js","old_string":"  notes.unshift({ text, time: new Date().toISOString() });","new_string":"  notes.push(...</span>
+
+搞定。`unshift` → `push`，新笔记现在会追加到数组末尾（即最新笔记在最下面）。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">请在项目根目录创建 CHANGELOG.md，用一两句话记录刚才这处修改</span>
+<span class="t-dim">  ⚙ write_file {"path":"CHANGELOG.md","content":"# CHANGELOG\n\n## [Unreleased]\n\n- 将 `addNote` 中新笔记的插入位置从数组开头（`unshift`）改为数组末尾（`push`...</span>
+
+已创建 `CHANGELOG.md`，记录了这一处改动。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">真实运行记录（节选）</p>
+          <p>以上采集自一次真实运行（Windows、Node v24、DeepSeek <code>deepseek-chat</code>，代码页 65001/UTF-8）。采集口径如实说明：为完整跑完演示，本次由投喂脚本驱动输入（检测到 <code>你 &gt;</code> 提示符后写入下一行，回显与真人交互逐字符一致）；启动经由快照自带的 tsx 直接运行 <code>main.ts</code>，与 <code>npm start</code> / <code>npx tsx main.ts</code> 等价，故没有 ch02 记录开头的 npm 噪声行；灰色 <code>⚙</code> 行在真实终端里是 ANSI 灰色输出，此处按渲染后的样子标注。除此之外，程序输出（banner、/help 清单、模型回答）逐字保留，并已核对与当前快照行为逐字相符。<strong>运行后的磁盘核实</strong>：<code>notes.js</code> 中那行 <code>notes.unshift({ ... })</code> 确已变为 <code>notes.push({ ... })</code>、其余逐字未动；<code>CHANGELOG.md</code>（184 字节）确已生成——这正是本章验收标准第一条的「改完去磁盘上核对」。照例提醒：模型的措辞、工具调用顺序每次都会不同，判断跑通的标准是行为与磁盘产物，不是输出逐字一致。</p>
+        </div>
+        <p>这段记录里有三处值得回味。其一，<code>/help</code> 列出 <strong>5 个工具</strong>——3 个来自内核、2 个来自扩展，但清单里看不出任何区别，「完全同权」不是口号；其二，模型收到改文件任务后<strong>先 <code>read_file</code> 再 <code>edit_file</code></strong>，且 old_string 逐字符照抄了文件原文——2.1 节那三句 description 与 system prompt 的行为约定在真实运行中生效；其三，两条 <code>⚙</code> 灰行尾部的 <code>...</code> 是第 02 章 <code>printToolCall</code> 的 120 字符截断——入参太长只显示开头，这个第 02 章的界面细节在写盘工具上派上了大用场。</p>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道写你的第一个扩展（hook + command 两个注册口一起练），第二道体验 allowedTools 白名单，第三道故意触发 edit_file 的失败分支、看补救指引如何工作。</p>
+
+        <details class="exercise">
+          <summary>练习 3-1：写一个最小观测扩展 tool-logger</summary>
+          <div class="exercise-body">
+            <p>新建 <code>extensions/tool-logger/index.ts</code>：注册一个 <code>after_tool</code> 钩子，把每次工具调用的时间、工具名、入参和输出长度追加写入 <code>tool-log.txt</code>；再注册一个 <code>/log</code> 命令用于查看日志。把它加进 <code>main.ts</code> 的 <code>loadExtensions([...])</code>，跑一个会调工具的任务验证日志生成——<strong>全程不许改 <code>kernel/</code> 下任何文件</strong>。附加题：故意让钩子抛异常（比如把日志路径改成 <code>Z:/不存在/tool-log.txt</code>），观察 3.4 节的观测型异常语义：循环不中断，只打印一行 hook 警告。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>照抄 file-tools 的三段式形状（定义、实现、入口），只是这次注册的是 hook 和 command：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">extensions/tool-logger/index.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>import { appendFile, readFile } from "node:fs/promises";
+import type { Extension } from "../../kernel/extensions.js";
+
+const LOG_FILE = "tool-log.txt";
+
+const toolLogger: Extension = {
+  name: "tool-logger",
+  register(api) {
+    // after_tool 是纯观测切点：看得见每次调用的名字、实际入参与结果，改不了任何东西
+    api.registerHook("after_tool", async ({ name, input, output }) =&gt; {
+      const line = `[${new Date().toISOString()}] ${name} ${JSON.stringify(input)} → ${output.length} 字符\n`;
+      await appendFile(LOG_FILE, line, "utf-8");
+    });
+    api.registerCommand(
+      "log",
+      async () =&gt; {
+        try {
+          return await readFile(LOG_FILE, "utf-8");
+        } catch {
+          return "还没有日志（tool-log.txt 不存在，先让 Agent 调几次工具）";
+        }
+      },
+      "查看工具调用日志",
+    );
+  },
+};
+
+export default toolLogger;</code></pre>
+                </figure>
+                <p>接线只改 <code>main.ts</code> 两处：顶部 <code>import toolLogger from "./extensions/tool-logger/index.js";</code>，加载行改为 <code>loadExtensions([fileTools, toolLogger])</code>。重启后 <code>/help</code> 会列出 2 个命令，跑任务后 <code>/log</code> 能看到每次调用的记录。附加题的预期现象：每次工具执行后终端多一行 <code>[hook 警告] 扩展 "tool-logger" 的 after_tool 钩子执行出错（已忽略，继续运行）：…</code>，但任务照常完成——观测者无权搞垮被观测的系统。顺带体会：这个三十行不到的小扩展就是第 09 章 trace 的雏形，到时你会看到它的完全体。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 3-2：给 Agent 套上 allowedTools 白名单</summary>
+          <div class="exercise-body">
+            <p>把 <code>main.ts</code> 里的 <code>new Agent(provider, SYSTEM_PROMPT)</code> 改为传入第三个参数 <code>["read_file", "list_files"]</code>，重启后：① 让它修改一个文件，观察它的反应；② 输入 <code>/help</code>，数一数工具个数。两个观察结果分别说明了什么？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>改动一行：<code>agent = new Agent(provider, SYSTEM_PROMPT, ["read_file", "list_files"]);</code></p>
+                <p>观察 ①：模型通常会读完文件后说明自己没有修改文件的工具、只能给出修改建议——因为 <code>availableTools()</code> 过滤后，请求里根本没有 edit_file / write_file / run_command 的定义，模型「看不见」它们。若模型硬要「幻觉」调用一个没下发的工具名，<code>agent.ts</code> 执行侧的白名单兜底会把它拦下，返回「不在允许工具清单内」的错误字符串。这就是一个只许看、不许改的<strong>只读 Agent</strong>——第 07 章的只读子 Agent 用的正是同一个参数。</p>
+                <p>观察 ②：<code>/help</code> 依然列出 <strong>5 个</strong>工具。因为它调用的 <code>toolDefs()</code> 读的是<strong>全局注册表</strong>，而 <code>allowedTools</code> 只是<em>这一个 Agent 实例</em>的视野过滤——注册表本身没有变。这正是 3.5 节交代的取舍：白名单是视野过滤，不是独立工具集；所有 Agent 共享一张注册表。验证完记得把这行改回去，否则后面章节的写盘演示都会「失灵」。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 3-3：故意用 CRLF 文件触发 edit_file 匹配失败</summary>
+          <div class="exercise-body">
+            <p>制造一个 CRLF 行尾的文件（bash / PowerShell 通用）：<code>node -e "require('fs').writeFileSync('crlf-demo.txt', 'const total = 1;\r\nconst label = 2;\r\n')"</code>。然后让 Agent「用<strong>一次</strong> edit_file 调用，把这两行整体替换为 const sum = 1; 和 const title = 2;」（明确要求一次调用，逼它构造跨行的 old_string）。观察：第一次调用是否失败？失败信息说了什么？模型第二次怎么调的？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>预期剧本（不保证每次上演，见下段）：模型跨行拼 old_string 时习惯性用 <code>\n</code> 连接两行，而文件里的换行是 <code>\r\n</code>——多出的 <code>\r</code> 在终端上不可见，却让逐字符匹配数出 0 次。于是第一次 <code>⚙ edit_file</code> 后，工具返回 2.1 节那段补救指引，其中点名「Windows 文件常用 CRLF（\r\n）行尾，跨行匹配失败时请检查换行符差异」；模型读到后通常第二次就改对——要么在 old_string 里补上 <code>\r\n</code>，要么退回逐行单独替换。这一来一回就是「失败信息是操作指引」的活演示：工具没有替模型猜，而是给了它自我纠正所需的全部信息。</p>
+                <p>两点说明。其一，<code>read_file</code> 用 UTF-8 读文件时<strong>不会转换行尾</strong>，<code>\r</code> 原样留在返回内容里，只是肉眼看不出——「模型看到的」与「文件里存的」不一定是你以为的那样，这类隐形字符是精确匹配类工具的头号天敌（第 7 节坑 2）。其二，失败不必现：有的模型会直接保留读到的 <code>\r\n</code>，一次成功——那也是收获，说明它对原文的「逐字符照抄」做得足够好；多试几个跨行改写任务通常能钓出失败一次。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：String.replace 的 $$ / $&amp; 特殊模式——工具静默写错数据</p>
+          <p>实现精确替换的直觉写法是 <code>content.replace(oldStr, newStr)</code>。它有一个几乎没人第一次就知道的行为：<strong>替换文本里的 <code>$</code> 组合会被解释为特殊模式</strong>——<code>$$</code> 变成一个 <code>$</code>，<code>$&amp;</code> 变成被匹配的原文，<code>$`</code> / <code>$'</code> 变成匹配位置前/后的整段内容。也就是说，模型让 edit_file 写入 <code>price = "$$99"</code>，落盘的却是 <code>price = "$99"</code>——不报错、不警告，文件就这么错了。在 Node REPL 里一试便知（演示代码，非快照）：</p>
+        </div>
+        <figure class="code-block" data-lang="js">
+          <figcaption class="code-head">
+            <span class="code-file">Node REPL 演示（非快照代码）</span>
+            <span class="code-lang">js</span>
+          </figcaption>
+          <pre><code>"价格 100 元".replace("100", "$$99");   // =&gt; "价格 $99 元"——$$ 被解释成一个 $
+"abc".replace("b", "[$&amp;]");             // =&gt; "a[b]c"——$&amp; 是「被匹配的原文」</code></pre>
+        </figure>
+        <p>必须如实交代：<strong>本课快照的第一版就踩了这个坑</strong>——edit_file 最初用的正是裸 <code>replace</code>，是技术审校用含 <code>$$</code> 的实测用例抓出来的，修复后才有了你在 4.9 节看到的 <code>split/join</code>。它比一般的 bug 更值得警惕，是因为它属于「<strong>工具会静默写错数据</strong>」这一级别：错误转字符串、补救指引，这些韧性设计全都防不住一个<em>自以为成功</em>的工具——它汇报「已完成修改」，模型信了，用户也信了，只有磁盘上的文件知道真相。写任何「落盘」工具时，请给「内容含特殊字符」的路径专门写一个测试。另外注意这个坑只在替换文本（第二参数）上发作；old_string 侧另有一个同族陷阱——<code>replace</code> 第一参数若传的是正则就会解释元字符，传字符串则安全。<code>split/join</code> 对两侧都不做任何解释，一劳永逸。</p>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：CRLF 行尾——肉眼相同，逐字符不同</p>
+          <p>症状：old_string 明明和你在编辑器里看到的一模一样，edit_file 却报 0 次匹配。原因：Windows 世界的文本文件常用 <code>\r\n</code>（CRLF）换行，而模型拼跨行字符串时习惯用 <code>\n</code>——差一个不可见的 <code>\r</code>，逐字符匹配就是失败。这也是 edit_file 的 0 次匹配指引专门点名 CRLF 的原因（练习 3-3 就是它的实战重现）。排查手感：怀疑隐形字符时，用 <code>Buffer.from(str)</code> 看字节、或用编辑器的「显示不可见字符」功能；git 用户还要留意 <code>core.autocrlf</code> 配置——同一个仓库在不同机器上检出的行尾可能不同，「在我机器上能匹配」的字符串到别人机器上就失灵。</p>
+        </div>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：重名注册启动即失败——这是设计，不是 bug</p>
+          <p>症状：加了个新扩展，一启动就死：<code>启动失败：扩展 "xxx" 注册失败：工具 "edit_file" 已注册，不允许重名</code>。别急着注释掉那行 throw——它在保护你。回想 miniharness 的两种错误处理姿势：<strong>运行期</strong>错误（文件不存在、命令失败）转字符串交给模型，因为模型能纠正它们；<strong>启动期</strong>错误（重名、扩展初始化失败）直接抛出、进程退出，因为这是<em>配置</em>错误，模型纠正不了，拖到运行期只会更糟——两个同名工具静默共存，按名分发变成抽奖，等你发现调用结果时好时坏，排查成本十倍于启动时的一行报错。fail fast（尽早失败）的判断标准就一条：这个错误「越晚发现代价越高」吗？是，就趁早炸。正确解法是给你的工具换个名字，或者别同时加载两个提供同名工具的扩展。</p>
+        </div>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：非 TTY 输入下 REPL 行为异常</p>
+          <p>症状：想批量喂问题，<code>npx tsx main.ts &lt; questions.txt</code> 一把重定向进去，结果部分行没被处理、或程序提前退出。原因：<code>readline</code> 的 <code>question()</code> 是为交互终端（TTY）设计的——重定向时整个文件瞬间到达、输入流随即关闭，而 Agent 还在异步等模型响应，后续行可能被丢弃，流关闭还会让挂起的 <code>question()</code> 直接 reject（<code>main.ts</code> 里那个 <code>catch { break; }</code> 就是为 Ctrl+C / 流关闭准备的）。本章的 REPL 只为交互场景负责；真要程序化驱动 Agent，别绕道 stdin——直接 <code>import { Agent }</code> 逐个 <code>await agent.run(...)</code> 就是了，第 09 章的评测跑分器正是这么做的。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="内核冻结后，ExtensionAPI 的三个注册口（tools / hooks / commands）就是内核与外界的全部契约：写一个 Extension（名字 + register 函数），加进 main.ts 的 loadExtensions 数组即可，kernel/ 一行不用动。">
+          <p class="quiz-q">1. 内核冻结后，想给 miniharness 加一个新能力，正确路径是？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 写一个扩展（名字 + register 函数），通过三个注册口注册能力，加进 loadExtensions 数组</button></li>
+            <li><button type="button" class="quiz-option">B. 在 kernel/agent.ts 的循环里小心地插一段 if，尽量少改</button></li>
+            <li><button type="button" class="quiz-option">C. 复制整个 kernel/ 出来改一份自己的版本</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="此刻带 tool_use 的 assistant 消息已入历史；若异常上抛终止 run，tool_use 将永远等不到配对的 tool_result，下一次请求会被端点以 400 拒绝，整个会话报废。按 deny 处理则把异常转成一次正常拦截，理由回填给模型，协议完整性不破。">
+          <p class="quiz-q">2. before_tool 钩子自身抛了异常，内核怎么处理？为什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 异常上抛、终止本次 run——出错就该停下来</button></li>
+            <li><button type="button" class="quiz-option">B. 忽略异常、照常执行工具——hook 出错不该影响主流程</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 按 deny 处理、理由回填给模型——绝不能让已入历史的 tool_use 悬空没有 tool_result</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="LLMResponse 是内核类型，冻结后无法加字段；而第 05 章判断压缩时机、观测缓存命中与第 09 章 trace / 评测统计 token 消耗都依赖 usage。依赖全在冻结之后、加字段只能在冻结之前——所以它是内核定稿前的最后一块拼图。">
+          <p class="quiz-q">3. usage 透传本章还用不上，为什么必须赶在内核冻结前加？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 不透传 usage，API 请求会被端点拒绝</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. LLMResponse 是内核类型，冻结后无法加字段，而 ch05 / ch09 都依赖它</button></li>
+            <li><button type="button" class="quiz-option">C. 因为 /help 命令需要显示 token 消耗</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="精确编辑工具的铁律是「改错地方比改不了危害大得多」：不唯一就意味着要猜用户想改哪一处，猜错即静默损坏文件。正确做法是返回错误并指引模型带上前后几行上下文使 old_string 唯一——Claude Code 的 Edit 工具用同一套约束。">
+          <p class="quiz-q">4. edit_file 发现 old_string 在文件中出现了 3 处，它会怎么做？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 全部替换——用户既然这么写，应该都想改</button></li>
+            <li><button type="button" class="quiz-option">B. 替换第一处——通常第一处就是想改的</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 返回错误，让模型在 old_string 里带上上下文使其唯一后重试</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="以 / 开头的输入走命令注册表，由 Harness 在本地执行，根本不发起模型请求——所以零 token、零费用。这是命令与工具的本质区别：工具是模型的手（经过模型决策），命令是用户的快捷键（不经过模型）。">
+          <p class="quiz-q">5. 在 REPL 里输入 /help，会产生 API 费用吗？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 不会——/ 开头的输入由命令表本地处理，不经过模型</button></li>
+            <li><button type="button" class="quiz-option">B. 会——REPL 的每条输入都要发给模型处理</button></li>
+            <li><button type="button" class="quiz-option">C. 只有第一次会，之后命中缓存就免费了</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch03 快照在本机跑通，Agent 用 edit_file 真实修改了一个文件（去磁盘上核对过）</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出三个注册口（registerTool / registerHook / registerCommand）各自给谁添能力</span></label></li>
+          <li><label><input type="checkbox"> <span>能按顺序说出五个 hook 切点在循环中的位置，以及各自支撑后面哪一章</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释「内核冻结」冻的是什么、为什么值得冻（结构进内核、策略进扩展）</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释 hook 异常的三档语义，特别是 before_tool 异常为什么按 deny 处理</span></label></li>
+          <li><label><input type="checkbox"> <span>能复述工具设计三原则，并各举一个 edit_file 里的例证</span></label></li>
+          <li><label><input type="checkbox"> <span>完成了至少一道动手练习（推荐 3-1：写你的第一个扩展）</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Anthropic《Writing effective tools for agents》</a> —— 工具设计原则的官方版：description 是给模型的文档、错误信息要可行动、返回值要节省 token，与本章三原则一一对得上。</li>
+          <li><a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">pi 仓库</a> —— 「极简内核 + 一切皆扩展」的生产级样本，miniharness 的对标物。第 00 章的预言现在兑现：读它的内核，把每个模块对号入座到你的 extensions.ts 上。</li>
+          <li><a href="https://code.claude.com/docs/en/hooks-guide" target="_blank" rel="noopener">Claude Code Hooks 文档</a> —— 工业级 Agent 的 hook 系统：PreToolUse / PostToolUse / SessionStart 等事件与本章五切点高度同构，对照读能看清「进程内函数」与「配置驱动外部命令」两条路线的取舍。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：内核已冻结，接下来看它长出第一个真正改变 Agent 行为的器官。第 04 章《System Prompt 与记忆》——系统地研究 system prompt 怎么调教 Agent 的行为（本章 main.ts 里那五行只是随手写的起点），然后实现 memory 扩展：把项目根目录的 AGENT.md 项目记忆经 <code>session_start</code> 切点注入 system prompt，让 Agent 每次开工都「记得」你项目的约定。这也是冻结承诺的第一次实战检验——你可以盯着看：整章下来，<code>kernel/</code> 一行都不会改。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <!-- AI 助教（D19）：悬浮「问助教」入口，学员自带 key、浏览器直连；离线/无 key 自动降级为外链兜底，不影响学习。用法见 assets/README.md 第 16 节 -->
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

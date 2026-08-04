@@ -1,0 +1,1492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch01 与模型对话 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch01-model-api" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">基础篇 · ch01 · miniharness v0.0</p>
+          <h1>与模型对话</h1>
+          <p class="chapter-meta">本章产出：llm.ts（多模型适配层：LLMProvider 接口，第一个扩展点）+ main.ts（演示脚本）＝ miniharness v0.0（快照 code/ch01-v0.0）</p>
+        </header>
+
+        <p>从这一章起，课程进入写代码的节奏。第 00 章建立了「Agent = Model + Harness」的认知框架，你也用 curl（或 PowerShell）向模型发出过第一个请求——但那只是隔着命令行打了个招呼。本章写下 miniharness 的第一行代码，交付两样东西：<strong>一条通道</strong>——多模型适配层 <code>src/llm.ts</code>（适配层：把不同厂商 API 的差异封装起来、对外提供统一接口的代码层），让同一套代码既能接 Anthropic 官方 API，也能接 DeepSeek / GLM / Qwen 等 OpenAI 兼容端点；<strong>一套协议</strong>——tool use，模型「借你的手」操作真实世界的标准流程。章末你会亲手扮演一次 Harness：模型提议调用工具，你替它执行、把结果回填。这个过程刻意保留了全部繁琐——体验过「人肉 Harness」，下一章的 agent loop 你会一眼看懂它为什么非写不可。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：用自己的代码与任意模型对话，并手动完成一次完整的 tool use 协议往返。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch01-v0.0</code>：在快照目录里 <code>npm start</code>，完整输出两段演示（纯文本一问一答 + tool use 手动往返）；</li>
+          <li>能在演示二的输出里指出协议的三步：模型的 <strong>tool_use 提议</strong> → 本地<strong>手动执行</strong> → <strong>tool_result 按 id 回填</strong>；</li>
+          <li>能说出 <code>stopReason</code> 三个常用值（<code>end_turn</code> / <code>tool_use</code> / <code>max_tokens</code>）各自的含义；</li>
+          <li>能解释为什么换一家模型只需改环境变量，一行代码都不用动。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 Messages API：一次请求的完整形状</h3>
+        <p><strong>Messages API</strong> 是 Anthropic 的对话接口，也是本课内部消息语义的标准。它的用法非常直白：向端点（endpoint，API 的访问地址）发一次 HTTPS POST 请求，请求体带三样必备信息——<code>model</code>（用哪个模型）、<code>max_tokens</code>（单次回复的输出 token 上限）、<code>messages</code>（对话消息数组）。第 00 章练习 0-2 里你用 curl 发的就是这样一个请求，现在看清它的形状：</p>
+        <figure class="code-block" data-lang="json">
+          <figcaption class="code-head">
+            <span class="code-file">一次最小请求的请求体（示意）</span>
+            <span class="code-lang">json</span>
+          </figcaption>
+          <pre><code>{
+  "model": "claude-sonnet-5",
+  "max_tokens": 1024,
+  "messages": [
+    { "role": "user", "content": "用一两句话回答：AI Agent 和普通聊天机器人的区别是什么？" }
+  ]
+}</code></pre>
+        </figure>
+        <p><code>messages</code> 里的每条消息由两部分组成：<code>role</code>（谁在说话）与 <code>content</code>（说了什么）。role 只有两个取值——<code>user</code> 是「用户与环境」一侧的输入，<code>assistant</code> 是模型一侧的输出，一来一回交替排列。你可能想问：system prompt（系统提示词，一段告诉模型「你是谁、按什么规矩干活」的全局指令）呢？在 Messages API 里 <strong>system 不是一个角色</strong>，而是请求的顶层参数（与 <code>messages</code> 平级）——本章的两段演示都还用不上它，第 02 章它会首次登场，第 04 章专题研究。模型的回复长这样：</p>
+        <figure class="code-block" data-lang="json">
+          <figcaption class="code-head">
+            <span class="code-file">对应的回复（示意，省略其余字段）</span>
+            <span class="code-lang">json</span>
+          </figcaption>
+          <pre><code>{
+  "role": "assistant",
+  "content": [
+    { "type": "text", "text": "AI Agent 能自主使用工具、分多步完成任务……" }
+  ],
+  "stop_reason": "end_turn"
+}</code></pre>
+        </figure>
+        <p>两个值得停留的细节：其一，回复的 <code>content</code> 不是一个字符串，而是一个<strong>内容块（content block）数组</strong>——普通文字是 <code>text</code> 块，稍后要讲的工具调用提议是 <code>tool_use</code> 块，它们可以同时出现在一条回复里；其二，<code>stop_reason</code> 告诉你模型为什么停笔，它是 2.4 节的主角。第 00 章 2.3 节你已经见过一条带 <code>tool_use</code> 块的回复示意，本章把它讲透。</p>
+
+        <h3>2.2 关键认知：API 无状态，messages 数组就是全部记忆</h3>
+        <p>LLM API 是<strong>无状态（stateless）</strong>的：服务端不保存任何会话——它不记得你是谁、更不记得「上一轮聊到哪了」。每一次请求都是一次全新的、独立的推理，模型能看到的世界，就是这次请求的 <code>messages</code> 数组里装的东西，一个字不多。</p>
+        <p>推论立刻就来了：想让模型「记得」之前的对话，唯一的办法是<strong>把之前的每一条消息都放进 messages 数组、随本次请求全量重发</strong>。你在各种聊天产品里感受到的「连续对话」，全是调用方在本地维护历史数组营造出来的效果。本章演示二会让你亲手体验这一点：每往前走一步，就往数组里追加一条消息。这个「数组即记忆」的认知是全课程的地基——第 02 章 Agent 的记忆、第 04 章的跨会话记忆、第 05 章的上下文压缩，全部建立在这个数组之上。</p>
+
+        <h3>2.3 tool use 协议：完整拆解</h3>
+        <p>第 00 章扳正过的认知在这里派上用场：<strong>模型只会输出文本，它没有手脚</strong>。那模型怎么「读文件」？答案是 tool use 协议——一套让模型「借调用方的手」干活的标准流程。协议的起点是一份<strong>工具定义</strong>：调用方在请求里告诉模型「你有哪些工具可用」。看快照里发给模型的那份定义（JSON Schema 是一种用 JSON 描述「数据长什么样」的标准，这里用它约定入参格式）：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 演示用的工具「定义」 ----------
+// 注意这里只有说明书（名称 + 用途 + 参数 Schema），没有实现——发给模型的仅仅是这份说明书。
+// 模型主要靠 description 决定何时调用；真正的执行代码在下面 main() 里，模型根本看不到。
+const READ_FILE_TOOL: ToolDef = {
+  name: "read_file",
+  description: "读取指定路径的文本文件并返回内容，适合查看源代码、配置文件等。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "文件路径（相对当前目录或绝对路径）" },
+    },
+    required: ["path"],
+  },
+};</code></pre>
+        </figure>
+        <p>请把注释里那句话读两遍：<strong>发给模型的只是说明书，没有一行实现</strong>。模型看着说明书决定「要不要用、参数怎么填」；真正的执行代码在你的进程里，模型根本看不到。带着说明书发起请求后，一次完整的协议往返是下图的五步：</p>
+        <svg viewBox="0 0 880 470" role="img" aria-label="tool use 协议时序图：你（本章人肉扮演的 Harness）先发送 user 消息与工具定义；模型回复 tool_use 提议并以 stopReason 为 tool_use 停笔等待；你在本地执行工具，把 tool_result 按 tool_use_id 配对、以 user 角色回填并连同全部历史再次发送；模型给出最终回答，stopReason 为 end_turn">
+          <!-- 参与者 -->
+          <rect class="diagram-box-accent" x="60" y="16" width="240" height="52" rx="10"/>
+          <text class="diagram-text" x="180" y="38" text-anchor="middle" font-size="14">你（本章人肉 Harness）</text>
+          <text class="diagram-text-dim" x="180" y="56" text-anchor="middle" font-size="11">main.ts 替你逐步执行</text>
+          <rect class="diagram-box" x="600" y="16" width="220" height="52" rx="10"/>
+          <text class="diagram-text" x="710" y="38" text-anchor="middle" font-size="14">Model</text>
+          <text class="diagram-text-dim" x="710" y="56" text-anchor="middle" font-size="11">经 Messages API 访问</text>
+          <!-- 生命线 -->
+          <line class="diagram-line" x1="180" y1="68" x2="180" y2="452" stroke-dasharray="4 5"/>
+          <line class="diagram-line" x1="710" y1="68" x2="710" y2="452" stroke-dasharray="4 5"/>
+          <!-- ① -->
+          <line class="diagram-line" x1="180" y1="112" x2="710" y2="112"/>
+          <polyline class="diagram-line" points="702,107 710,112 702,117" fill="none"/>
+          <text class="diagram-text" x="445" y="100" text-anchor="middle" font-size="12">① user 消息 ＋ 工具定义清单（read_file 的「说明书」）</text>
+          <!-- ② -->
+          <line class="diagram-line" x1="710" y1="172" x2="180" y2="172"/>
+          <polyline class="diagram-line" points="188,167 180,172 188,177" fill="none"/>
+          <text class="diagram-text" x="445" y="160" text-anchor="middle" font-size="12">② assistant 回复：tool_use 块（id · name · input）</text>
+          <text class="diagram-text-dim" x="445" y="190" text-anchor="middle" font-size="11">stopReason = "tool_use"：我先停笔，等你执行</text>
+          <!-- ③ 本地执行 -->
+          <rect class="diagram-box-accent" x="70" y="218" width="220" height="62" rx="8"/>
+          <text class="diagram-text" x="180" y="244" text-anchor="middle" font-size="12">③ 本地执行工具</text>
+          <text class="diagram-text-dim" x="180" y="264" text-anchor="middle" font-size="11">readFile("package.json")</text>
+          <!-- ④ -->
+          <line class="diagram-line" x1="180" y1="322" x2="710" y2="322"/>
+          <polyline class="diagram-line" points="702,317 710,322 702,327" fill="none"/>
+          <text class="diagram-text" x="445" y="310" text-anchor="middle" font-size="12">④ tool_result 块（tool_use_id 与 ② 的 id 配对），以 user 角色回填</text>
+          <text class="diagram-text-dim" x="445" y="340" text-anchor="middle" font-size="11">连同全部历史（含 ② 的原样回复）再次全量发送</text>
+          <!-- ⑤ -->
+          <line class="diagram-line" x1="710" y1="392" x2="180" y2="392"/>
+          <polyline class="diagram-line" points="188,387 180,392 188,397" fill="none"/>
+          <text class="diagram-text" x="445" y="380" text-anchor="middle" font-size="12">⑤ 最终回答（text 块）</text>
+          <text class="diagram-text-dim" x="445" y="410" text-anchor="middle" font-size="11">stopReason = "end_turn"：我说完了</text>
+          <!-- 底注 -->
+          <text class="diagram-text-dim" x="445" y="446" text-anchor="middle" font-size="11">第 02 章：把 ①→⑤ 写成循环，Harness 从「你」变成代码</text>
+        </svg>
+        <p>逐步拆开。第 ② 步，模型想用工具时并不执行任何东西，只是在回复里输出一个结构化的「提议」——<strong>tool_use 块</strong>。它在我们内部类型系统（Anthropic Messages API 语义）中长这样：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 模型发起的工具调用。id 用于稍后与执行结果配对 */
+export interface ToolUseBlock {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input: Record&lt;string, unknown&gt;;
+}</code></pre>
+        </figure>
+        <p>三个字段各司其职：<code>name</code> 是想调用的工具名，<code>input</code> 是按说明书填好的入参对象，而 <code>id</code> 是这次调用的唯一标识——模型可能在一条回复里同时提议<em>多个</em>工具调用，稍后回填结果时全靠 id 分清「哪个结果对应哪次调用」。输出完提议，模型就停笔了，停止原因标为 <code>"tool_use"</code>——意思是「轮到你了，我等结果」。</p>
+        <p>第 ③ 步执行发生在<strong>你的机器上</strong>（本章由你手动来）；第 ④ 步把执行结果包成 <strong>tool_result 块</strong>发回去：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 工具执行结果：以 user 角色回填，tool_use_id 必须与对应 tool_use 的 id 一致。
+ *  协议另提供 is_error 字段用于标记失败的调用；本课程约定工具错误以普通字符串正文
+ *  返回（模型同样能读懂错误文本并自我纠正），故暂不使用该字段 */
+export interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  content: string;
+  is_error?: boolean;
+}</code></pre>
+        </figure>
+        <p>这一步有两条铁律，API 会严格校验，违反直接报 HTTP 400：</p>
+        <ul>
+          <li><strong>按 id 一一配对</strong>：上一条 assistant 消息里的<em>每一个</em> tool_use，都必须在<em>紧随其后</em>的 user 消息中有一个 <code>tool_use_id</code> 与之相同的 tool_result——不能漏、不能错、不能隔轮补交（练习 1-3 会带你故意违反一次，亲眼看 400 长什么样）；</li>
+          <li><strong>以 user 角色回填</strong>：内部标准（Anthropic 语义）里没有「tool」角色，工具结果被视为「环境的输入」，与用户消息同侧。乍看别扭，细想很自然——对模型来说，工具输出和用户发言一样，都是「外部世界递进来的信息」。</li>
+        </ul>
+        <p>注释里提到的 <code>is_error</code> 是协议提供的可选字段，用于显式标记「这次调用失败了」；本课约定工具错误以普通字符串正文返回（模型读得懂错误文本并会自我纠正，这条原则第 02 章展开），所以暂不使用它。回填之后再次请求，模型若认为信息已足够，就给出最终回答并以 <code>"end_turn"</code> 收工——这就是第 ⑤ 步。整个往返里模型自始至终只做了一件事：输出文本。</p>
+
+        <h3>2.4 stopReason：模型停笔的原因</h3>
+        <p>上面反复出现的「停止原因」值得正式定义一次——它是全课反复消费的字段，第 02 章的循环就靠它决定「继续还是收工」。适配层把各家模型的停止原因统一映射成四个值：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 模型停止生成的原因。"tool_use" 意味着：轮到 Harness 执行工具了 */
+export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "other";</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>stopReason</th><th>模型在表达什么</th><th>本章脚本怎么应对</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>"end_turn"</code></td><td>「我说完了」</td><td>打印文本，演示结束</td></tr>
+              <tr><td><code>"tool_use"</code></td><td>「我想调工具，等你结果」</td><td>手动执行 → 手动回填（第 02 章交给循环）</td></tr>
+              <tr><td><code>"max_tokens"</code></td><td>「话没说完，被输出上限掐断了」</td><td>半截话别当完整结论（详见第 7 节坑 3）</td></tr>
+              <tr><td><code>"other"</code></td><td>其他未建模的停止原因</td><td>教学阶段按「文本已给出」处理即可</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>注意这四个值是<strong>适配层统一之后的内部值</strong>：Anthropic 端点的原始字段叫 <code>stop_reason</code>，OpenAI 兼容端点叫 <code>finish_reason</code>，取值也各不相同——两张映射表都在 <code>llm.ts</code> 里，第 4 节逐一细看。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么第一行代码是适配层</h3>
+        <p>miniharness 的第一个文件不是 Agent、不是工具，而是一个「翻译官」。快照 <code>llm.ts</code> 的头注释把动机写得很清楚，原文照录：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts（头注释）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// llm.ts —— 多模型适配层（第 01 章产物）
+//
+// 本课程的核心论点是 Agent = Model + Harness：Model 可替换，Harness 才是工程重点。
+// 这个文件就是「可替换」的落点——对外只暴露 LLMProvider 接口，内部消息语义统一采用
+// Anthropic Messages API 的格式（Agent 工具调用协议的事实标准之一），OpenAI 兼容端点
+// （DeepSeek / GLM / Qwen 等）通过双向格式转换接入。零运行时依赖：直接用 Node 内置
+// fetch 发 HTTP 请求，不引入任何 SDK。</code></pre>
+        </figure>
+        <p>「Model 可替换」不是一句口号——它必须在架构上兑现。第 00 章练习 0-2 的结尾你已经亲眼见过：Anthropic 与 OpenAI 兼容端点的请求头、鉴权方式、响应结构<em>全都不一样</em>。把差异列个清单：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>差异点</th><th>Anthropic Messages API（内部标准）</th><th>OpenAI 兼容格式（Chat Completions）</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>鉴权方式</td><td><code>x-api-key</code> + <code>anthropic-version</code> 请求头</td><td><code>Authorization: Bearer</code> 请求头</td></tr>
+              <tr><td>system prompt 的位置</td><td>请求顶层参数 <code>system</code></td><td>消息列表首条 <code>role: "system"</code> 消息</td></tr>
+              <tr><td>模型发起工具调用</td><td>assistant 消息 content 里的 <code>tool_use</code> 块，<code>input</code> 是对象</td><td>assistant 消息的 <code>tool_calls</code> 字段，<code>arguments</code> 是 JSON 字符串</td></tr>
+              <tr><td>工具结果回传</td><td>user 消息 content 里的 <code>tool_result</code> 块（<code>tool_use_id</code> 配对）</td><td>独立的 <code>role: "tool"</code> 消息（<code>tool_call_id</code> 配对）</td></tr>
+              <tr><td>停止原因字段</td><td><code>stop_reason</code>：<code>end_turn</code> / <code>tool_use</code> / <code>max_tokens</code>…</td><td><code>finish_reason</code>：<code>stop</code> / <code>tool_calls</code> / <code>length</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>如果不做适配层，这些差异会渗进 Agent 的每一行代码：写一个 <code>if (provider === "openai")</code> 就要写十个。miniharness 的做法是把差异<strong>关进一个文件</strong>：对外只暴露 <code>LLMProvider</code> 接口，调用方对「背后是谁」零感知；两家的翻译工作分别由两个 Provider 类完成：</p>
+        <svg viewBox="0 0 860 330" role="img" aria-label="多模型适配层架构图：main.ts 只依赖 LLMProvider 接口；AnthropicProvider 将请求几乎原样透传给 Anthropic 官方 API；OpenAICompatProvider 做双向格式转换后对接 DeepSeek、GLM、Qwen 等 OpenAI 兼容端点">
+          <!-- 调用方 -->
+          <rect class="diagram-box" x="20" y="130" width="170" height="70" rx="10"/>
+          <text class="diagram-text" x="105" y="160" text-anchor="middle" font-size="13">main.ts（本章）</text>
+          <text class="diagram-text-dim" x="105" y="180" text-anchor="middle" font-size="11">第 02 章起：Agent</text>
+          <!-- 调用方 -> 接口 -->
+          <line class="diagram-line" x1="190" y1="165" x2="250" y2="165"/>
+          <polyline class="diagram-line" points="242,160 250,165 242,170" fill="none"/>
+          <text class="diagram-text-dim" x="220" y="153" text-anchor="middle" font-size="11">chat(req)</text>
+          <!-- 接口 -->
+          <rect class="diagram-box-accent" x="250" y="120" width="230" height="90" rx="10"/>
+          <text class="diagram-text" x="365" y="150" text-anchor="middle" font-size="13">LLMProvider 接口</text>
+          <text class="diagram-text-dim" x="365" y="170" text-anchor="middle" font-size="11">内部语义＝Anthropic Messages</text>
+          <text class="diagram-text-dim" x="365" y="188" text-anchor="middle" font-size="11">调用方对「背后是谁」零感知</text>
+          <!-- 接口 -> AnthropicProvider（折线） -->
+          <polyline class="diagram-line" points="480,145 520,145 520,75 552,75" fill="none"/>
+          <polyline class="diagram-line" points="544,70 552,75 544,80" fill="none"/>
+          <rect class="diagram-box" x="552" y="40" width="210" height="70" rx="10"/>
+          <text class="diagram-text" x="657" y="68" text-anchor="middle" font-size="13">AnthropicProvider</text>
+          <text class="diagram-text-dim" x="657" y="88" text-anchor="middle" font-size="11">请求体几乎原样透传</text>
+          <text class="diagram-text-dim" x="657" y="128" text-anchor="middle" font-size="11">→ Anthropic 官方 API（/v1/messages）</text>
+          <!-- 接口 -> OpenAICompatProvider（折线） -->
+          <polyline class="diagram-line" points="480,185 520,185 520,250 552,250" fill="none"/>
+          <polyline class="diagram-line" points="544,245 552,250 544,255" fill="none"/>
+          <rect class="diagram-box" x="552" y="215" width="210" height="70" rx="10"/>
+          <text class="diagram-text" x="657" y="243" text-anchor="middle" font-size="13">OpenAICompatProvider</text>
+          <text class="diagram-text-dim" x="657" y="263" text-anchor="middle" font-size="11">双向格式转换</text>
+          <text class="diagram-text-dim" x="657" y="303" text-anchor="middle" font-size="11">→ DeepSeek / GLM / Qwen（/chat/completions）</text>
+        </svg>
+        <p>效果立竿见影：换模型 = 换环境变量，代码零改动（第 5 节实测）。这个接口也是课程规划里 miniharness 的<strong>第一个扩展点</strong>——第 03 章扩展机制正式化之前，它已经示范了「内核只认接口、实现可插拔」的做法。头注释最后一句「零运行时依赖」同样是刻意的：不引任何 SDK（软件开发工具包，平台官方封装好的调用库），直接用 Node 内置 <code>fetch</code> 发请求——SDK 会把协议细节藏进黑盒，而本课的目标恰恰是让你看见每一个字节。</p>
+
+        <h3>3.2 为什么内部标准选 Anthropic 语义</h3>
+        <p>适配层要选一种格式当「内部普通话」，miniharness 选了 Anthropic Messages API 语义（课程决策 D4），理由有三：</p>
+        <ul>
+          <li><strong>教学主线对齐</strong>。本课以 Anthropic 的工程实践（Claude Code、官方工程博客）为主要参照系，tool use 协议是 Agent 工具调用协议的事实标准之一，文档细致、语义清晰，用它讲协议最顺。</li>
+          <li><strong>内容块模型的表达力</strong>。Anthropic 语义里 text / tool_use / tool_result 都是同构的内容块，装在同一个 content 数组里，配对关系（<code>tool_use_id</code>）显式可见；OpenAI 格式把同样的信息拆到 <code>tool_calls</code> 字段和独立的 <code>role: "tool"</code> 消息里——同样能表达，但形状分散。读完第 4 节的转换代码，你会对这种差别有直观体感。</li>
+          <li><strong>诚实地说，反过来也能做</strong>。以 OpenAI 格式为内部标准、对 Anthropic 做转换，技术上完全对称。选边本质上是「以谁的形状思考问题」——既然课程叙事跟着 Anthropic 的工程实践走，内部标准跟着走是成本最低的选择。</li>
+        </ul>
+        <p>再强调一遍边界：内部标准 ≠ 只能用 Claude。适配层的意义正是解耦——你可以全程用 DeepSeek 学完本课（本章的真实运行演示就是这么采集的），内部语义丝毫不受影响。</p>
+
+        <h3>3.3 为什么要人肉走一遍协议</h3>
+        <p>本章 <code>main.ts</code> 是一个「从上到下跑一遍就退出」的演示脚本，不是交互程序。它的头注释交代了这个安排的用意，原文照录：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts（头注释）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// main.ts —— 单次请求演示脚本（第 01 章）：与模型对话，并手动扮演一次 Harness
+//
+// 本章还没有 Agent，更没有循环（那是第 02 章的主角）。这个脚本从上到下跑一遍就退出，
+// 依次演示两件事：
+//   演示一：纯文本一问一答——Messages API 的最小用法；
+//   演示二：tool use 协议手动走一遍——模型「提议」调用工具，我们手动执行、手动回填。
+// 请把演示二的每一步看仔细：模型从不执行任何东西，它只输出结构化的「调用提议」；
+// 真正读文件、把结果传回去的，全是本脚本——也就是 Harness，此刻由你人肉扮演。
+// 第 02 章会把这段手动流程封装成 agent loop，Agent 从此自己转起来。</code></pre>
+        </figure>
+        <p>为什么不直接教循环？因为<strong>没体验过手动的繁琐，就感受不到自动化的必要</strong>。协议往返的每一步——抄下提议、执行、按 id 回填、再发送——本章都摊开在你眼前（脚本替你执行，但每一步都打印出来让你逐行核对；练习里你还会亲手改动这些步骤）。走完一遍你自然会想：这套固定流程，为什么不写成循环让代码自己转？第 02 章开篇接的就是这句话。这也是本课「概念 → 手动 → 自动化」教学动线的第一次完整呈现。</p>
+
+        <h3>3.4 对照 Claude Code</h3>
+        <p>miniharness v0.0 的设计在工业级产品里都能找到对应物：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.0</th><th>Claude Code</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>内部统一 Anthropic Messages 语义</td><td>Harness 只讲 Messages 语义</td><td>Claude Code 支持 Anthropic API / AWS Bedrock / Google Vertex AI 多条通道，接的都是同一套消息语义——「内部统一语义、边界做适配」是同一设计</td></tr>
+              <tr><td><code>createProvider</code> 按环境变量选择</td><td>通过配置 / 环境变量切换模型与接入通道</td><td>换模型不改业务代码，两边一致</td></tr>
+              <tr><td><code>OpenAICompatProvider</code> 双向转换</td><td>—（原生不做 OpenAI 格式转换）</td><td>我们多做一步，为的是让国产模型也能直接接入；社区里各类「Anthropic ⇄ OpenAI 格式」转换网关做的正是这件事，<code>llm.ts</code> 可视为它们的最小教学版</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>换句话说，本章写下的不是教学玩具的私有约定，而是业界处理「多模型接入」的通用套路的最小实现。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>本章是全课第一个代码快照，没有「上一版」可比——一切都是新增：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对上一章</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>src/llm.ts</code></td><td><strong>新增</strong></td><td>多模型适配层：内部标准类型 + 两个 Provider + createProvider 工厂（本章主菜，250 行）</td></tr>
+              <tr><td><code>src/main.ts</code></td><td><strong>新增</strong></td><td>单次请求演示脚本：演示一（纯文本问答）+ 演示二（手动 tool use 往返），120 行</td></tr>
+              <tr><td><code>package.json</code> / <code>tsconfig.json</code></td><td><strong>新增</strong></td><td>工程配置：零运行时依赖（开发依赖仅 typescript / tsx / @types/node）、<code>npm start</code> 与 <code>npm run typecheck</code> 两个脚本、strict 模式</td></tr>
+              <tr><td><code>README.md</code></td><td><strong>新增</strong></td><td>运行说明、模型接入速查表、费用预估</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout callout-info">
+          <p class="callout-title">绿色 + 行的含义</p>
+          <p>既然整个快照都是新增，代码块里的绿色 <code>+</code> 行就不表示「相对上一版的 diff」，而是标出每段里最值得盯住的关键行——与第 02 章同一约定。</p>
+        </div>
+
+        <h3>4.2 llm.ts（一）：类型层——内部标准的形状</h3>
+        <p>文件从一组类型定义开始，它们就是 2.1~2.3 节概念的代码化。先看工具定义与文本块：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- 内部标准类型（Anthropic Messages API 语义） ----------
+
+/** 工具定义：名称 + 说明 + JSON Schema 入参。模型主要靠 description 决定何时调用；刻意不对 Schema 细节建模，保持宽松、聚焦教学主线 */
+export interface ToolDef {
+  name: string;
+  description: string;
+  input_schema: Record&lt;string, unknown&gt;;
+}
+
+/** 普通文本块 */
+export interface TextBlock { type: "text"; text: string }</code></pre>
+        </figure>
+        <p><code>ToolDef</code> 就是 2.3 节说的「说明书」的类型：<code>name</code> 给分发用，<code>description</code> 给模型的决策用（值得像写接口文档一样认真——第 03 章工具设计原则会展开），<code>input_schema</code> 约定入参。注意 <code>input_schema</code> 的类型故意写成宽松的 <code>Record&lt;string, unknown&gt;</code>（键为字符串、值类型未知的对象，第 00 章 TS 速览讲过）而不是对 JSON Schema 全量建模——教学代码的纪律是只建模用到的部分。<code>ToolUseBlock</code> 与 <code>ToolResultBlock</code> 在 2.3 节已经逐字看过，三种块并起来就是内容块联合类型，再由内容块构成对话消息：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+
+/** 对话消息。没有 system 角色——Anthropic 把 system 提升为请求顶层参数 */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string | ContentBlock[];
+}</code></pre>
+        </figure>
+        <p><code>content: string | ContentBlock[]</code> 是<strong>双形态</strong>设计：发纯文本时直接给字符串（语义上等价于「只有一个文本块」的简写），需要携带 tool_use / tool_result 这类结构化块时给块数组。本章 <code>main.ts</code> 两种形态都会用到——发问题用字符串，回填工具结果用块数组。</p>
+
+        <h3>4.3 llm.ts（二）：回复、请求与 Provider 接口</h3>
+        <figure class="code-block" data-lang="ts" data-add="14">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface LLMResponse { content: ContentBlock[]; stopReason: StopReason }
+
+export interface ChatRequest {
+  system?: string;
+  messages: ChatMessage[];
+  tools?: ToolDef[];
+  maxTokens?: number;
+}
+
+/** 多模型适配的关键抽象：Agent 只依赖这个接口，不关心背后是哪家模型 */
+export interface LLMProvider {
+  name: string;
+  model: string;
+  chat(req: ChatRequest): Promise&lt;LLMResponse&gt;;
+}</code></pre>
+        </figure>
+        <p>三个形状收尾了类型层：</p>
+        <ul>
+          <li><code>LLMResponse</code>——模型每次回复的统一包装，就两个字段：内容块数组 + 停止原因。不管背后是哪家端点，出了适配层都长这样；</li>
+          <li><code>ChatRequest</code>——一次请求的全部要素：可选的 system prompt（本章演示未用，第 02 章启用）、完整消息数组、可选的工具定义清单、可选的输出上限（不传时 Provider 里兜底为 4096）；</li>
+          <li><code>LLMProvider</code>——全文件唯一对外的「门面」：一个名字、一个模型名、一个 <code>chat()</code> 方法。调用方从此只跟这个接口打交道。</li>
+        </ul>
+
+        <h3>4.4 llm.ts（三）：AnthropicProvider——几乎透传</h3>
+        <figure class="code-block" data-lang="ts" data-add="11,22,28">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- Anthropic 官方 API ----------
+
+export class AnthropicProvider implements LLMProvider {
+  name = "anthropic";
+  constructor(private apiKey: string, public model: string, private baseUrl = "https://api.anthropic.com") {}
+
+  async chat(req: ChatRequest): Promise&lt;LLMResponse&gt; {
+    // 内部格式即 Anthropic 格式，请求体几乎原样透传——这正是选它做内部标准的好处
+    const res = await fetch(`${this.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: req.maxTokens ?? 4096,
+        system: req.system,
+        messages: req.messages,
+        tools: req.tools,
+        // 部分新模型默认开启「思考」，响应里会多出需要原样回传的 thinking 块，
+        // 教学阶段先显式关闭，聚焦 text / tool_use 两种块。对默认的 claude-sonnet-5
+        // 这样写是合法的；个别思考恒开的模型（如 claude-fable-5）不接受 disabled、
+        // 会直接返回 400——届时删掉这一行即可。思考块的正式讲解见第 05 章。
+        thinking: { type: "disabled" },
+      }),
+    });
+    if (!res.ok) throw new Error(`Anthropic API 请求失败（HTTP ${res.status}）：${await res.text()}`);
+    // 只声明用到的字段（text / tool_use 块的线上格式与内部类型一致），并做防御性过滤：未建模的块类型直接丢弃，不污染对话历史
+    const data = (await res.json()) as { content: ContentBlock[]; stop_reason: string | null };
+    const content = data.content.filter((b) =&gt; b.type === "text" || b.type === "tool_use");
+    return { content, stopReason: mapAnthropicStop(data.stop_reason) };
+  }
+}
+
+function mapAnthropicStop(reason: string | null): StopReason {
+  if (reason === "end_turn" || reason === "stop_sequence") return "end_turn";
+  if (reason === "tool_use" || reason === "max_tokens") return reason;
+  return "other";
+}</code></pre>
+        </figure>
+        <p>因为内部格式就是 Anthropic 格式，这个 Provider 薄得近乎透明——请求体各字段原样透传。真正值得停留的是四处细节：</p>
+        <ul>
+          <li><strong>鉴权头</strong>：<code>x-api-key</code> + <code>anthropic-version</code>，与第 00 章练习 0-2 里你手写 curl 时一致（顺带两句 TS 语法：构造函数参数前的 <code>private</code> / <code>public</code> 是「参数属性」写法，声明参数的同时自动创建并赋值同名字段；<code>implements LLMProvider</code> 表示这个类承诺实现该接口的全部成员）；</li>
+          <li><strong><code>thinking: { type: "disabled" }</code></strong>：思考块（thinking block）是部分新模型在正式作答前输出的内部推理内容，协议要求后续请求原样回传，会显著增加教学噪声——本课教学阶段显式关闭，聚焦 text / tool_use 两种块。注释把兼容性边界写得很细：默认的 <code>claude-sonnet-5</code> 接受这个写法；个别「思考恒开」的模型不接受，报 400 时删掉这行即可。思考块第 05 章正式讲；</li>
+          <li><strong>报错带正文</strong>：<code>!res.ok</code> 时把 HTTP 状态码<em>和响应正文</em>一起抛出——API 的错误正文通常写明了错在哪个字段，吞掉它等于自断线索（练习 1-3 你会见到这类正文）；</li>
+          <li><strong>防御性过滤</strong>：只放行 text / tool_use 两种已建模的块，其余（万一有）直接丢弃，不让未知形状污染对话历史。<code>mapAnthropicStop</code> 则把原始 <code>stop_reason</code> 归一到内部四值：<code>stop_sequence</code>（命中调用方自定义的停止序列——本课未用到该功能）并入 <code>end_turn</code>，其余原样或归入 <code>other</code>。</li>
+        </ul>
+
+        <h3>4.5 llm.ts（四）：OpenAICompatProvider——请求方向的转换</h3>
+        <p>重头戏来了。OpenAI 兼容端点讲的是另一种「方言」，Provider 要做双向翻译。先看文件里对差异的建模——三条差异注释正是 3.1 节那张表的代码落点：</p>
+        <figure class="code-block" data-lang="ts" data-add="9,15">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// ---------- OpenAI 兼容端点（DeepSeek / GLM / Qwen 等） ----------
+// 适配承诺仅限「OpenAI 兼容端点」（各家的 /chat/completions 兼容接口）；OpenAI 官方新模型
+// 已把 max_tokens 换成 max_completion_tokens 等新参数，直连官方端点可能报错，不在本课适配承诺内。
+
+// OpenAI Chat Completions 的消息与工具格式（仅本文件内部使用）。与 Anthropic 的三个关键差异（也是适配层存在的意义）：
+//   1. 工具调用挂在 assistant 消息的 tool_calls 字段上，且 arguments 是 JSON 字符串；
+//   2. 工具结果是独立的 role:"tool" 消息，而非 user 消息里的内容块；
+//   3. system 是消息列表里的一条普通消息，而非顶层参数。
+interface OAIToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
+
+interface OAIMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: OAIToolCall[];
+  tool_call_id?: string;
+}
+
+interface OAIResponse {
+  choices: Array&lt;{ message: { content: string | null; tool_calls?: OAIToolCall[] }; finish_reason: string }&gt;;
+}</code></pre>
+        </figure>
+        <p>注意最上面的<strong>适配承诺边界</strong>：我们兼容的是各家的 <code>/chat/completions</code> 兼容接口，不承诺直连 OpenAI 官方端点的新模型（人家已经开始换参数名了）——诚实划定能力范围，也是接口设计的一部分。三个 <code>OAI*</code> 类型不导出（没有 <code>export</code>），只在本文件内部使用：方言词汇不允许泄漏到适配层之外。发送侧的转换入口在 <code>chat()</code>：</p>
+        <figure class="code-block" data-lang="ts" data-add="8,12">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export class OpenAICompatProvider implements LLMProvider {
+  name = "openai";
+  constructor(private apiKey: string, public model: string, private baseUrl: string) {}
+
+  async chat(req: ChatRequest): Promise&lt;LLMResponse&gt; {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: req.maxTokens ?? 4096,
+        messages: toOAIMessages(req),
+        tools: req.tools?.map((t) =&gt; ({
+          type: "function",
+          function: { name: t.name, description: t.description, parameters: t.input_schema },
+        })),
+      }),
+    });
+    if (!res.ok) throw new Error(`OpenAI 兼容端点请求失败（HTTP ${res.status}）：${await res.text()}`);</code></pre>
+        </figure>
+        <p>鉴权换成了 <code>Authorization: Bearer</code>；工具定义要多包一层 <code>{ type: "function", function: {...} }</code> 的壳（字段名也从 <code>input_schema</code> 变成 <code>parameters</code>）；而消息数组交给 <code>toOAIMessages</code> 整体翻译——它是正向转换的主菜（代码里 <code>(b): b is X</code> 这个写法叫类型谓词，4.8 节统一解释，此处先理解为「过滤出 tool_use 块」即可）：</p>
+        <figure class="code-block" data-lang="ts" data-add="4,14,24">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 内部消息（Anthropic 语义）→ OpenAI 消息列表 */
+function toOAIMessages(req: ChatRequest): OAIMessage[] {
+  const out: OAIMessage[] = [];
+  if (req.system) out.push({ role: "system", content: req.system });
+  for (const msg of req.messages) {
+    if (typeof msg.content === "string") {
+      out.push({ role: msg.role, content: msg.content });
+      continue;
+    }
+    if (msg.role === "assistant") {
+      // 文本块合并为 content；tool_use 块转成 tool_calls，input 序列化为 JSON 字符串
+      const toolCalls: OAIToolCall[] = msg.content
+        .filter((b): b is ToolUseBlock =&gt; b.type === "tool_use")
+        .map((b) =&gt; ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input) } }));
+      out.push({
+        role: "assistant",
+        content: joinText(msg.content) || null,
+        ...(toolCalls.length &gt; 0 ? { tool_calls: toolCalls } : {}),
+      });
+    } else {
+      // user 消息里的 tool_result 块 → 独立的 role:"tool" 消息。OpenAI 要求它们
+      // 紧跟在带 tool_calls 的 assistant 消息之后，所以先输出工具结果、再输出普通文本
+      for (const b of msg.content) {
+        if (b.type === "tool_result") out.push({ role: "tool", content: b.content, tool_call_id: b.tool_use_id });
+      }
+      const text = joinText(msg.content);
+      if (text) out.push({ role: "user", content: text });
+    }
+  }
+  return out;
+}
+
+function joinText(blocks: ContentBlock[]): string {
+  return blocks.filter((b): b is TextBlock =&gt; b.type === "text").map((b) =&gt; b.text).join("\n");
+}</code></pre>
+        </figure>
+        <p>逐条对着 3.1 节的差异表看：</p>
+        <ul>
+          <li><strong>system</strong>：从顶层参数降格为消息列表的第一条 <code>role: "system"</code> 消息（差异表第 2 行）；</li>
+          <li><strong>assistant 分支</strong>：文本块合并成 <code>content</code>；tool_use 块转成 <code>tool_calls</code>，其中 <code>input</code> 对象被 <code>JSON.stringify</code> 成字符串——因为 OpenAI 格式的 <code>arguments</code> 就是个 JSON 字符串（差异表第 3 行）。<code>...(toolCalls.length &gt; 0 ? ... : {})</code> 是条件展开写法：仅当真有工具调用时才带上 <code>tool_calls</code> 字段；</li>
+          <li><strong>user 分支</strong>：tool_result 块被拆成独立的 <code>role: "tool"</code> 消息，配对字段从 <code>tool_use_id</code> 改名 <code>tool_call_id</code>（差异表第 4 行）。留意注释里的顺序约束：OpenAI 要求 tool 消息<em>紧跟</em>在带 tool_calls 的 assistant 消息之后，所以先输出工具结果、再输出普通文本——协议的顺序规则也要在翻译时保真。</li>
+        </ul>
+
+        <h3>4.6 llm.ts（五）：OpenAICompatProvider——响应方向的转换</h3>
+        <p>响应回来后原路翻译回去，<code>chat()</code> 的后半段：</p>
+        <figure class="code-block" data-lang="ts" data-add="10,14">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    const data = (await res.json()) as OAIResponse;
+    const choice = data.choices[0];
+    if (!choice) throw new Error("OpenAI 兼容端点返回了空的 choices，请检查 LLM_MODEL 与 LLM_BASE_URL");
+    // 反向转换：OpenAI 回复 → 内部内容块
+    const content: ContentBlock[] = [];
+    if (choice.message.content) content.push({ type: "text", text: choice.message.content });
+    for (const call of choice.message.tool_calls ?? []) {
+      content.push({
+        type: "tool_use", id: call.id, name: call.function.name,
+        input: parseToolArguments(call.function.name, call.function.arguments),
+      });
+    }
+    // 个别兼容端点在返回 tool_calls 时 finish_reason 仍是 "stop"，因此以实际内容为准
+    const stopReason: StopReason = content.some((b) =&gt; b.type === "tool_use")
+      ? "tool_use"
+      : mapOAIFinish(choice.finish_reason);
+    return { content, stopReason };
+  }
+}</code></pre>
+        </figure>
+        <p>反向转换是正向的镜像：文本变 text 块，<code>tool_calls</code> 逐个变 tool_use 块。两处防御值得学：<code>choices[0]</code> 可能不存在（个别端点配置错误时返回空数组），报错信息直接指路该检查哪两个环境变量；<code>stopReason</code> <strong>以实际内容为准</strong>——个别兼容端点明明返回了 tool_calls，<code>finish_reason</code> 却标成 <code>"stop"</code>，如果照单全收，调用方会误以为对话结束、把工具提议晾在原地。「兼容端点」的兼容程度参差不齐，这类纠偏正是适配层要吸收的脏活。剩下两个辅助函数：</p>
+        <figure class="code-block" data-lang="ts" data-add="5">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** OpenAI 的 arguments 是 JSON 字符串，parse 回对象。个别模型偶尔输出坏 JSON，这里抛出带上下文的错误交给上层（main.ts 保证单轮失败不退出进程） */
+function parseToolArguments(toolName: string, raw: string): Record&lt;string, unknown&gt; {
+  if (raw.trim() === "") return {};
+  try {
+    return JSON.parse(raw) as Record&lt;string, unknown&gt;;
+  } catch {
+    throw new Error(`模型返回的工具入参不是合法 JSON（工具 ${toolName}）：${raw}`);
+  }
+}
+
+function mapOAIFinish(reason: string): StopReason {
+  if (reason === "stop") return "end_turn";
+  if (reason === "tool_calls") return "tool_use";
+  if (reason === "length") return "max_tokens";
+  return "other";
+}</code></pre>
+        </figure>
+        <p><code>parseToolArguments</code> 把 JSON 字符串的 <code>arguments</code> parse 回对象，并防住两个真实会出现的坏输入：空串（个别模型对无参工具会传 <code>""</code>，按空对象处理）与坏 JSON（抛出带工具名和原文的错误，而不是让 <code>JSON.parse</code> 的裸异常往上飞）。<code>mapOAIFinish</code> 则是 <code>finish_reason</code> → 内部 StopReason 的映射表：<code>stop</code> → <code>end_turn</code>、<code>tool_calls</code> → <code>tool_use</code>、<code>length</code> → <code>max_tokens</code>——2.4 节说的「两家原始值、一套内部值」在此闭环。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">一句旁注：注释里的「main.ts 保证单轮失败不退出进程」</p>
+          <p>这句说的是它在<strong>第 02 章 REPL</strong> 里的用法——本章的 <code>main.ts</code> 是单次演示脚本，出错打印后即退出（见 4.9 节结尾的兜底 catch）；到第 02 章 <code>main.ts</code> 重写为交互式对话入口后，才兑现「单轮失败不退出进程」这句话。</p>
+        </div>
+
+        <h3>4.7 llm.ts（六）：createProvider——环境变量四件套</h3>
+        <p>文件收尾是一个工厂函数：读环境变量，决定造哪个 Provider：</p>
+        <figure class="code-block" data-lang="ts" data-add="7,12">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export function createProvider(): LLMProvider {
+  const provider = process.env.LLM_PROVIDER;
+  const apiKey = process.env.LLM_API_KEY;
+  if (!provider || !apiKey) throw new Error(`尚未配置模型接入信息（缺少 LLM_PROVIDER / LLM_API_KEY 环境变量）。\n\n${CONFIG_EXAMPLES}`);
+
+  if (provider === "anthropic") {
+    const model = process.env.LLM_MODEL ?? "claude-sonnet-5"; // 默认模型
+    return new AnthropicProvider(apiKey, model, process.env.LLM_BASE_URL ?? "https://api.anthropic.com");
+  }
+  if (provider === "openai") {
+    const model = process.env.LLM_MODEL;
+    if (!model) throw new Error(`使用 OpenAI 兼容端点时必须设置 LLM_MODEL（例如 deepseek-chat）。\n\n${CONFIG_EXAMPLES}`);
+    return new OpenAICompatProvider(apiKey, model, process.env.LLM_BASE_URL ?? "https://api.openai.com/v1");
+  }
+  throw new Error(`不支持的 LLM_PROVIDER："${provider}"（可选值：anthropic | openai）。\n\n${CONFIG_EXAMPLES}`);
+}</code></pre>
+        </figure>
+        <p>四个 <code>LLM_</code> 前缀的环境变量（<code>LLM_PROVIDER</code> / <code>LLM_API_KEY</code> / <code>LLM_BASE_URL</code> / <code>LLM_MODEL</code>，下文称「四件套」）从此贯穿全课程。分支逻辑里藏着两个取舍：<code>anthropic</code> 分支的模型名有合理默认（<code>claude-sonnet-5</code>），端点也有官方默认地址；<code>openai</code> 分支的 <code>LLM_MODEL</code> 则<strong>必填</strong>——「OpenAI 兼容端点」是一个大家族，各家的模型名毫无交集，替用户猜是不负责任的。三个错误分支共用文件里的 <code>CONFIG_EXAMPLES</code> 常量（一段可直接照抄的双方式配置文案，完整内容见 5.1 节），首行按「实际缺什么」分别给出——用户看到的永远是「怎么修」而不是一坨堆栈，这个体验细节在 <code>main.ts</code> 侧还有配合（4.8 节）。</p>
+
+        <h3>4.8 main.ts（一）：脚手架与演示一</h3>
+        <p>头注释与工具定义（2.3 节已看过）之后，是一个小工具函数和 <code>main()</code> 的开场：</p>
+        <figure class="code-block" data-lang="ts" data-add="3">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 把回复内容里的文本块拼成可打印的字符串（tool_use 块另行单独展示） */
+function textOf(content: ContentBlock[]): string {
+  return content.filter((b): b is TextBlock =&gt; b.type === "text").map((b) =&gt; b.text).join("\n");
+}
+
+async function main(): Promise&lt;void&gt; {
+  // 未配置 API key 时 createProvider 会抛出中文配置引导：打印后退出，不甩堆栈吓人
+  let provider;
+  try {
+    provider = createProvider();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log(`miniharness v0.0 —— 与模型对话（模型：${provider.name} / ${provider.model}）\n`);</code></pre>
+        </figure>
+        <p><code>textOf</code> 里又见到了 4.5 节提过的<strong>类型谓词（type predicate）</strong>，这里正式讲清它：<code>(b): b is TextBlock =&gt; ...</code> 告诉编译器「凡是通过这个过滤函数的元素，就是 TextBlock 类型」，于是 <code>.map((b) =&gt; b.text)</code> 能安全访问 <code>b.text</code> 而不报错。这个写法本章和后续章节都高频出现，认得它即可。开场的 try/catch 接住 <code>createProvider</code> 的配置错误：只打印 message（也就是 4.7 节那段配置引导），设置退出码后干净返回——「不甩堆栈吓人」是给初学者的基本礼貌。接着是演示一：</p>
+        <figure class="code-block" data-lang="ts" data-add="6">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // ===== 演示一：纯文本一问一答 =====
+  // 一次最普通的请求：messages 数组里只有一条 user 消息，不带任何工具
+  console.log("═══ 演示一：纯文本一问一答 ═══\n");
+  const q1 = "用一两句话回答：AI Agent 和普通聊天机器人的区别是什么？";
+  console.log(`发送 user 消息：${q1}\n`);
+  const res1 = await provider.chat({ messages: [{ role: "user", content: q1 }] });
+  // stopReason 是模型停笔的原因："end_turn" 表示它认为自己说完了
+  console.log(`模型回复（stopReason = ${res1.stopReason}）：`);
+  console.log(`${textOf(res1.content)}\n`);</code></pre>
+        </figure>
+        <p>这就是 2.1 节那个最小请求的代码版：一条 user 消息（字符串形态的 content）、不带工具、不带 system。留意 <code>provider.chat(...)</code>——调用方写的是接口方法，此刻背后是谁（Anthropic 还是 DeepSeek）完全取决于你的环境变量。打印时顺手把 <code>stopReason</code> 亮出来，让你每次运行都能对照 2.4 节的表。</p>
+
+        <h3>4.9 main.ts（二）：演示二——手动走一遍协议</h3>
+        <p>演示二是本章的灵魂，对应 2.3 节时序图的五步——脚本的第 1 步＝图中①②（发起请求并收到提议），第 2 步＝图中③（本地执行），第 3 步＝图中④⑤（回填与最终回答）。先看第 1 步，带上说明书发起请求：</p>
+        <figure class="code-block" data-lang="ts" data-add="5,9,11">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // ===== 演示二：tool use 协议，手动走一遍 =====
+  console.log("═══ 演示二：tool use 协议手动走一遍 ═══\n");
+  const q2 = "请读取 package.json，告诉我这个项目的名字和启动命令。";
+  // 模型没有记忆：这个数组就是对话的全部状态，接下来每一步都往里追加消息
+  const messages: ChatMessage[] = [{ role: "user", content: q2 }];
+  console.log(`发送 user 消息：${q2}\n`);
+
+  console.log("── 第 1 步：带上工具定义发起请求 ──");
+  const res2 = await provider.chat({ messages, tools: [READ_FILE_TOOL] });
+
+  const toolUses = res2.content.filter((b): b is ToolUseBlock =&gt; b.type === "tool_use");
+  if (toolUses.length === 0) {
+    // 小概率：模型没走工具、选择直接作答（或拒答）。如实打印，重跑一次通常就好
+    console.log(`模型没有发起工具调用（stopReason = ${res2.stopReason}），直接回答：`);
+    console.log(textOf(res2.content));
+    return;
+  }
+
+  // 模型在文字之外「停在了 tool_use」——它交出一份调用提议，然后等着
+  const preamble = textOf(res2.content);
+  if (preamble !== "") console.log(`模型附带的文字：${preamble}`);
+  console.log(`模型停止生成，stopReason = ${res2.stopReason} —— 它在等我们执行工具：`);
+  for (const tu of toolUses) {
+    console.log(`  tool_use 块  id=${tu.id}  name=${tu.name}  input=${JSON.stringify(tu.input)}`);
+  }</code></pre>
+        </figure>
+        <p>三处呼应前文：<code>messages</code> 数组带着「模型没有记忆」的注释登场（2.2 节）；请求比演示一多了 <code>tools</code> 参数；回复用类型谓词滤出 tool_use 块。<code>toolUses.length === 0</code> 的分支是诚实的工程处理——模型是概率系统，偶尔会不走工具直接作答（甚至拒答），脚本如实打印并结束，重跑通常就好。正常路径下，脚本把每个提议的 <code>id / name / input</code> 原原本本打印出来——请在第 5 节的运行记录里找到这一行，那就是「模型的提议」的全部内容。第 2 步，执行与配对：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,10,13">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 模型的回复必须原样进入历史——尤其是 tool_use 块：
+  // 下一次请求时 API 会校验每个 tool_use 的 id 都有配对的 tool_result
+  messages.push({ role: "assistant", content: res2.content });
+
+  console.log("\n── 第 2 步：手动执行工具（模型只提议，执行的是我们）──");
+  const results: ContentBlock[] = [];
+  for (const tu of toolUses) {
+    // 真正的「执行」发生在这里——在你这台机器上，而不是模型那边
+    const filePath = String(tu.input.path);
+    const fileText = await readFile(filePath, "utf-8");
+    console.log(`  已读取 ${filePath}（${fileText.length} 字符）`);
+    // 执行结果做成 tool_result 块，tool_use_id 与提议的 id 一一配对
+    results.push({ type: "tool_result", tool_use_id: tu.id, content: fileText });
+  }</code></pre>
+        </figure>
+        <p>先记下一条将贯穿全课的纪律：<strong>模型的回复必须原样进入历史</strong>——不能只存文本、丢掉 tool_use 块，否则下一次请求的配对校验直接失败（第 7 节坑 2）。然后就是「执行」本身：一行再普通不过的 <code>readFile</code>，跑在你的机器上。所谓工具执行，从来没有任何魔法——模型出一张纸条，你的代码照着办事。每个结果都带上 <code>tool_use_id: tu.id</code>，这就是 2.3 节铁律一的落实。顺带一提：这里的 <code>readFile</code> 若抛异常（文件不存在等），会由脚本结尾的 catch 兜底退出——单次演示可以接受；第 02 章会引入「工具错误转成字符串交还模型」的更聪明做法。第 3 步，回填与收尾：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,4">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  console.log("\n── 第 3 步：把 tool_result 以 user 角色回填，再次请求 ──");
+  // 协议如此设计：工具结果被视为「环境的输入」，与用户消息同侧，所以角色是 user
+  messages.push({ role: "user", content: results });
+  const res3 = await provider.chat({ messages, tools: [READ_FILE_TOOL] });
+
+  if (res3.stopReason === "tool_use") {
+    // 模型又提出了新的调用提议。手动流程到此打住——抄一轮已经够繁琐了；
+    // 「自动重复 提议→执行→回填 直到模型说完」正是第 02 章 agent loop 的全部使命
+    console.log("模型又提出了新的工具调用。手动流程到此为止——把它自动化，就是第 02 章的 agent loop。");
+    return;
+  }
+  console.log(`最终回答（stopReason = ${res3.stopReason}）：`);
+  console.log(textOf(res3.content));
+  console.log("\n刚才第 1~3 步的抄写与回填，你就是 Harness 本身。第 02 章把这套流程写成循环，交给代码去转。");
+}</code></pre>
+        </figure>
+        <p>tool_result 以 user 角色入历史（铁律二），content 用的是<strong>块数组形态</strong>——4.2 节说的双形态在此会齐。再次请求时 <code>tools</code> 仍然要带上：工具定义不是「注册一次就记住」的，它随<em>每次</em>请求发送（无状态！），模型也完全可能在拿到结果后再次提议调用。真发生时脚本明说「手动流程到此为止」——抄一轮已经够繁琐，繁琐感本身就是第 02 章的入场券。文件末尾还有一个全局兜底：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// 运行途中的意外（网络抖动、API 限流、文件读不到…）统一在这里兜底：
+// 打印带上下文的错误信息即可，单次演示脚本没有「继续对话」可言，退出是合理结局
+void main().catch((err) =&gt; {
+  console.error(`\n[出错了] ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});</code></pre>
+        </figure>
+        <p>这就是 4.6 节旁注说的那个兜底：Provider 抛出的一切错误（HTTP 4xx/5xx、坏 JSON 入参、网络抖动）都落到这里，打印 <code>[出错了]</code> 前缀的信息后退出。练习 1-3 里你会亲眼见到它工作。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 llm.ts 完整代码</h3>
+        <p>把第 4 节的碎片拼回完整文件。全文 250 行，默认展示前 40 行（内部标准类型层的主体），点击底部按钮展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="40">
+          <figcaption class="code-head">
+            <span class="code-file">src/llm.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// llm.ts —— 多模型适配层（第 01 章产物）
+//
+// 本课程的核心论点是 Agent = Model + Harness：Model 可替换，Harness 才是工程重点。
+// 这个文件就是「可替换」的落点——对外只暴露 LLMProvider 接口，内部消息语义统一采用
+// Anthropic Messages API 的格式（Agent 工具调用协议的事实标准之一），OpenAI 兼容端点
+// （DeepSeek / GLM / Qwen 等）通过双向格式转换接入。零运行时依赖：直接用 Node 内置
+// fetch 发 HTTP 请求，不引入任何 SDK。
+
+// ---------- 内部标准类型（Anthropic Messages API 语义） ----------
+
+/** 工具定义：名称 + 说明 + JSON Schema 入参。模型主要靠 description 决定何时调用；刻意不对 Schema 细节建模，保持宽松、聚焦教学主线 */
+export interface ToolDef {
+  name: string;
+  description: string;
+  input_schema: Record&lt;string, unknown&gt;;
+}
+
+/** 普通文本块 */
+export interface TextBlock { type: "text"; text: string }
+
+/** 模型发起的工具调用。id 用于稍后与执行结果配对 */
+export interface ToolUseBlock {
+  type: "tool_use";
+  id: string;
+  name: string;
+  input: Record&lt;string, unknown&gt;;
+}
+
+/** 工具执行结果：以 user 角色回填，tool_use_id 必须与对应 tool_use 的 id 一致。
+ *  协议另提供 is_error 字段用于标记失败的调用；本课程约定工具错误以普通字符串正文
+ *  返回（模型同样能读懂错误文本并自我纠正），故暂不使用该字段 */
+export interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  content: string;
+  is_error?: boolean;
+}
+
+export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock;
+
+/** 对话消息。没有 system 角色——Anthropic 把 system 提升为请求顶层参数 */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string | ContentBlock[];
+}
+
+/** 模型停止生成的原因。"tool_use" 意味着：轮到 Harness 执行工具了 */
+export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "other";
+
+export interface LLMResponse { content: ContentBlock[]; stopReason: StopReason }
+
+export interface ChatRequest {
+  system?: string;
+  messages: ChatMessage[];
+  tools?: ToolDef[];
+  maxTokens?: number;
+}
+
+/** 多模型适配的关键抽象：Agent 只依赖这个接口，不关心背后是哪家模型 */
+export interface LLMProvider {
+  name: string;
+  model: string;
+  chat(req: ChatRequest): Promise&lt;LLMResponse&gt;;
+}
+
+// ---------- Anthropic 官方 API ----------
+
+export class AnthropicProvider implements LLMProvider {
+  name = "anthropic";
+  constructor(private apiKey: string, public model: string, private baseUrl = "https://api.anthropic.com") {}
+
+  async chat(req: ChatRequest): Promise&lt;LLMResponse&gt; {
+    // 内部格式即 Anthropic 格式，请求体几乎原样透传——这正是选它做内部标准的好处
+    const res = await fetch(`${this.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: req.maxTokens ?? 4096,
+        system: req.system,
+        messages: req.messages,
+        tools: req.tools,
+        // 部分新模型默认开启「思考」，响应里会多出需要原样回传的 thinking 块，
+        // 教学阶段先显式关闭，聚焦 text / tool_use 两种块。对默认的 claude-sonnet-5
+        // 这样写是合法的；个别思考恒开的模型（如 claude-fable-5）不接受 disabled、
+        // 会直接返回 400——届时删掉这一行即可。思考块的正式讲解见第 05 章。
+        thinking: { type: "disabled" },
+      }),
+    });
+    if (!res.ok) throw new Error(`Anthropic API 请求失败（HTTP ${res.status}）：${await res.text()}`);
+    // 只声明用到的字段（text / tool_use 块的线上格式与内部类型一致），并做防御性过滤：未建模的块类型直接丢弃，不污染对话历史
+    const data = (await res.json()) as { content: ContentBlock[]; stop_reason: string | null };
+    const content = data.content.filter((b) =&gt; b.type === "text" || b.type === "tool_use");
+    return { content, stopReason: mapAnthropicStop(data.stop_reason) };
+  }
+}
+
+function mapAnthropicStop(reason: string | null): StopReason {
+  if (reason === "end_turn" || reason === "stop_sequence") return "end_turn";
+  if (reason === "tool_use" || reason === "max_tokens") return reason;
+  return "other";
+}
+
+// ---------- OpenAI 兼容端点（DeepSeek / GLM / Qwen 等） ----------
+// 适配承诺仅限「OpenAI 兼容端点」（各家的 /chat/completions 兼容接口）；OpenAI 官方新模型
+// 已把 max_tokens 换成 max_completion_tokens 等新参数，直连官方端点可能报错，不在本课适配承诺内。
+
+// OpenAI Chat Completions 的消息与工具格式（仅本文件内部使用）。与 Anthropic 的三个关键差异（也是适配层存在的意义）：
+//   1. 工具调用挂在 assistant 消息的 tool_calls 字段上，且 arguments 是 JSON 字符串；
+//   2. 工具结果是独立的 role:"tool" 消息，而非 user 消息里的内容块；
+//   3. system 是消息列表里的一条普通消息，而非顶层参数。
+interface OAIToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
+
+interface OAIMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: OAIToolCall[];
+  tool_call_id?: string;
+}
+
+interface OAIResponse {
+  choices: Array&lt;{ message: { content: string | null; tool_calls?: OAIToolCall[] }; finish_reason: string }&gt;;
+}
+
+export class OpenAICompatProvider implements LLMProvider {
+  name = "openai";
+  constructor(private apiKey: string, public model: string, private baseUrl: string) {}
+
+  async chat(req: ChatRequest): Promise&lt;LLMResponse&gt; {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: req.maxTokens ?? 4096,
+        messages: toOAIMessages(req),
+        tools: req.tools?.map((t) =&gt; ({
+          type: "function",
+          function: { name: t.name, description: t.description, parameters: t.input_schema },
+        })),
+      }),
+    });
+    if (!res.ok) throw new Error(`OpenAI 兼容端点请求失败（HTTP ${res.status}）：${await res.text()}`);
+    const data = (await res.json()) as OAIResponse;
+    const choice = data.choices[0];
+    if (!choice) throw new Error("OpenAI 兼容端点返回了空的 choices，请检查 LLM_MODEL 与 LLM_BASE_URL");
+    // 反向转换：OpenAI 回复 → 内部内容块
+    const content: ContentBlock[] = [];
+    if (choice.message.content) content.push({ type: "text", text: choice.message.content });
+    for (const call of choice.message.tool_calls ?? []) {
+      content.push({
+        type: "tool_use", id: call.id, name: call.function.name,
+        input: parseToolArguments(call.function.name, call.function.arguments),
+      });
+    }
+    // 个别兼容端点在返回 tool_calls 时 finish_reason 仍是 "stop"，因此以实际内容为准
+    const stopReason: StopReason = content.some((b) =&gt; b.type === "tool_use")
+      ? "tool_use"
+      : mapOAIFinish(choice.finish_reason);
+    return { content, stopReason };
+  }
+}
+
+/** 内部消息（Anthropic 语义）→ OpenAI 消息列表 */
+function toOAIMessages(req: ChatRequest): OAIMessage[] {
+  const out: OAIMessage[] = [];
+  if (req.system) out.push({ role: "system", content: req.system });
+  for (const msg of req.messages) {
+    if (typeof msg.content === "string") {
+      out.push({ role: msg.role, content: msg.content });
+      continue;
+    }
+    if (msg.role === "assistant") {
+      // 文本块合并为 content；tool_use 块转成 tool_calls，input 序列化为 JSON 字符串
+      const toolCalls: OAIToolCall[] = msg.content
+        .filter((b): b is ToolUseBlock =&gt; b.type === "tool_use")
+        .map((b) =&gt; ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input) } }));
+      out.push({
+        role: "assistant",
+        content: joinText(msg.content) || null,
+        ...(toolCalls.length &gt; 0 ? { tool_calls: toolCalls } : {}),
+      });
+    } else {
+      // user 消息里的 tool_result 块 → 独立的 role:"tool" 消息。OpenAI 要求它们
+      // 紧跟在带 tool_calls 的 assistant 消息之后，所以先输出工具结果、再输出普通文本
+      for (const b of msg.content) {
+        if (b.type === "tool_result") out.push({ role: "tool", content: b.content, tool_call_id: b.tool_use_id });
+      }
+      const text = joinText(msg.content);
+      if (text) out.push({ role: "user", content: text });
+    }
+  }
+  return out;
+}
+
+function joinText(blocks: ContentBlock[]): string {
+  return blocks.filter((b): b is TextBlock =&gt; b.type === "text").map((b) =&gt; b.text).join("\n");
+}
+
+/** OpenAI 的 arguments 是 JSON 字符串，parse 回对象。个别模型偶尔输出坏 JSON，这里抛出带上下文的错误交给上层（main.ts 保证单轮失败不退出进程） */
+function parseToolArguments(toolName: string, raw: string): Record&lt;string, unknown&gt; {
+  if (raw.trim() === "") return {};
+  try {
+    return JSON.parse(raw) as Record&lt;string, unknown&gt;;
+  } catch {
+    throw new Error(`模型返回的工具入参不是合法 JSON（工具 ${toolName}）：${raw}`);
+  }
+}
+
+function mapOAIFinish(reason: string): StopReason {
+  if (reason === "stop") return "end_turn";
+  if (reason === "tool_calls") return "tool_use";
+  if (reason === "length") return "max_tokens";
+  return "other";
+}
+
+// ---------- 工厂：按环境变量选择 Provider ----------
+
+// 三个配置错误分支共用下面的示例文案；首行由各分支按「实际缺什么」分别给出，避免文案自相矛盾。
+const CONFIG_EXAMPLES = `miniharness 支持两种接入方式，任选其一，设置好环境变量后重新运行 npm start：
+
+【方式一】Anthropic 官方 API
+    export LLM_PROVIDER=anthropic
+    export LLM_API_KEY=sk-ant-xxxxxxxx
+  可选：LLM_MODEL（默认 claude-sonnet-5）、LLM_BASE_URL（默认 https://api.anthropic.com）
+
+【方式二】OpenAI 兼容端点（DeepSeek / GLM / Qwen 等国产模型均可，以 DeepSeek 为例）
+    export LLM_PROVIDER=openai
+    export LLM_API_KEY=sk-xxxxxxxx
+    export LLM_BASE_URL=https://api.deepseek.com/v1
+    export LLM_MODEL=deepseek-chat
+
+Windows PowerShell 请改用 $env:LLM_PROVIDER = "anthropic" 语法；完整示例与 GLM / Qwen 端点地址见本目录 README.md。`;
+
+export function createProvider(): LLMProvider {
+  const provider = process.env.LLM_PROVIDER;
+  const apiKey = process.env.LLM_API_KEY;
+  if (!provider || !apiKey) throw new Error(`尚未配置模型接入信息（缺少 LLM_PROVIDER / LLM_API_KEY 环境变量）。\n\n${CONFIG_EXAMPLES}`);
+
+  if (provider === "anthropic") {
+    const model = process.env.LLM_MODEL ?? "claude-sonnet-5"; // 默认模型
+    return new AnthropicProvider(apiKey, model, process.env.LLM_BASE_URL ?? "https://api.anthropic.com");
+  }
+  if (provider === "openai") {
+    const model = process.env.LLM_MODEL;
+    if (!model) throw new Error(`使用 OpenAI 兼容端点时必须设置 LLM_MODEL（例如 deepseek-chat）。\n\n${CONFIG_EXAMPLES}`);
+    return new OpenAICompatProvider(apiKey, model, process.env.LLM_BASE_URL ?? "https://api.openai.com/v1");
+  }
+  throw new Error(`不支持的 LLM_PROVIDER："${provider}"（可选值：anthropic | openai）。\n\n${CONFIG_EXAMPLES}`);
+}</code></pre>
+        </figure>
+
+        <h3>5.2 main.ts 完整代码</h3>
+        <p>全文 120 行，默认展示前 30 行，点击底部按钮展开：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="30">
+          <figcaption class="code-head">
+            <span class="code-file">src/main.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// main.ts —— 单次请求演示脚本（第 01 章）：与模型对话，并手动扮演一次 Harness
+//
+// 本章还没有 Agent，更没有循环（那是第 02 章的主角）。这个脚本从上到下跑一遍就退出，
+// 依次演示两件事：
+//   演示一：纯文本一问一答——Messages API 的最小用法；
+//   演示二：tool use 协议手动走一遍——模型「提议」调用工具，我们手动执行、手动回填。
+// 请把演示二的每一步看仔细：模型从不执行任何东西，它只输出结构化的「调用提议」；
+// 真正读文件、把结果传回去的，全是本脚本——也就是 Harness，此刻由你人肉扮演。
+// 第 02 章会把这段手动流程封装成 agent loop，Agent 从此自己转起来。
+
+import { readFile } from "node:fs/promises";
+import { createProvider } from "./llm.js";
+import type { ChatMessage, ContentBlock, TextBlock, ToolDef, ToolUseBlock } from "./llm.js";
+
+// ---------- 演示用的工具「定义」 ----------
+// 注意这里只有说明书（名称 + 用途 + 参数 Schema），没有实现——发给模型的仅仅是这份说明书。
+// 模型主要靠 description 决定何时调用；真正的执行代码在下面 main() 里，模型根本看不到。
+const READ_FILE_TOOL: ToolDef = {
+  name: "read_file",
+  description: "读取指定路径的文本文件并返回内容，适合查看源代码、配置文件等。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "文件路径（相对当前目录或绝对路径）" },
+    },
+    required: ["path"],
+  },
+};
+
+/** 把回复内容里的文本块拼成可打印的字符串（tool_use 块另行单独展示） */
+function textOf(content: ContentBlock[]): string {
+  return content.filter((b): b is TextBlock =&gt; b.type === "text").map((b) =&gt; b.text).join("\n");
+}
+
+async function main(): Promise&lt;void&gt; {
+  // 未配置 API key 时 createProvider 会抛出中文配置引导：打印后退出，不甩堆栈吓人
+  let provider;
+  try {
+    provider = createProvider();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log(`miniharness v0.0 —— 与模型对话（模型：${provider.name} / ${provider.model}）\n`);
+
+  // ===== 演示一：纯文本一问一答 =====
+  // 一次最普通的请求：messages 数组里只有一条 user 消息，不带任何工具
+  console.log("═══ 演示一：纯文本一问一答 ═══\n");
+  const q1 = "用一两句话回答：AI Agent 和普通聊天机器人的区别是什么？";
+  console.log(`发送 user 消息：${q1}\n`);
+  const res1 = await provider.chat({ messages: [{ role: "user", content: q1 }] });
+  // stopReason 是模型停笔的原因："end_turn" 表示它认为自己说完了
+  console.log(`模型回复（stopReason = ${res1.stopReason}）：`);
+  console.log(`${textOf(res1.content)}\n`);
+
+  // ===== 演示二：tool use 协议，手动走一遍 =====
+  console.log("═══ 演示二：tool use 协议手动走一遍 ═══\n");
+  const q2 = "请读取 package.json，告诉我这个项目的名字和启动命令。";
+  // 模型没有记忆：这个数组就是对话的全部状态，接下来每一步都往里追加消息
+  const messages: ChatMessage[] = [{ role: "user", content: q2 }];
+  console.log(`发送 user 消息：${q2}\n`);
+
+  console.log("── 第 1 步：带上工具定义发起请求 ──");
+  const res2 = await provider.chat({ messages, tools: [READ_FILE_TOOL] });
+
+  const toolUses = res2.content.filter((b): b is ToolUseBlock =&gt; b.type === "tool_use");
+  if (toolUses.length === 0) {
+    // 小概率：模型没走工具、选择直接作答（或拒答）。如实打印，重跑一次通常就好
+    console.log(`模型没有发起工具调用（stopReason = ${res2.stopReason}），直接回答：`);
+    console.log(textOf(res2.content));
+    return;
+  }
+
+  // 模型在文字之外「停在了 tool_use」——它交出一份调用提议，然后等着
+  const preamble = textOf(res2.content);
+  if (preamble !== "") console.log(`模型附带的文字：${preamble}`);
+  console.log(`模型停止生成，stopReason = ${res2.stopReason} —— 它在等我们执行工具：`);
+  for (const tu of toolUses) {
+    console.log(`  tool_use 块  id=${tu.id}  name=${tu.name}  input=${JSON.stringify(tu.input)}`);
+  }
+
+  // 模型的回复必须原样进入历史——尤其是 tool_use 块：
+  // 下一次请求时 API 会校验每个 tool_use 的 id 都有配对的 tool_result
+  messages.push({ role: "assistant", content: res2.content });
+
+  console.log("\n── 第 2 步：手动执行工具（模型只提议，执行的是我们）──");
+  const results: ContentBlock[] = [];
+  for (const tu of toolUses) {
+    // 真正的「执行」发生在这里——在你这台机器上，而不是模型那边
+    const filePath = String(tu.input.path);
+    const fileText = await readFile(filePath, "utf-8");
+    console.log(`  已读取 ${filePath}（${fileText.length} 字符）`);
+    // 执行结果做成 tool_result 块，tool_use_id 与提议的 id 一一配对
+    results.push({ type: "tool_result", tool_use_id: tu.id, content: fileText });
+  }
+
+  console.log("\n── 第 3 步：把 tool_result 以 user 角色回填，再次请求 ──");
+  // 协议如此设计：工具结果被视为「环境的输入」，与用户消息同侧，所以角色是 user
+  messages.push({ role: "user", content: results });
+  const res3 = await provider.chat({ messages, tools: [READ_FILE_TOOL] });
+
+  if (res3.stopReason === "tool_use") {
+    // 模型又提出了新的调用提议。手动流程到此打住——抄一轮已经够繁琐了；
+    // 「自动重复 提议→执行→回填 直到模型说完」正是第 02 章 agent loop 的全部使命
+    console.log("模型又提出了新的工具调用。手动流程到此为止——把它自动化，就是第 02 章的 agent loop。");
+    return;
+  }
+  console.log(`最终回答（stopReason = ${res3.stopReason}）：`);
+  console.log(textOf(res3.content));
+  console.log("\n刚才第 1~3 步的抄写与回填，你就是 Harness 本身。第 02 章把这套流程写成循环，交给代码去转。");
+}
+
+// 运行途中的意外（网络抖动、API 限流、文件读不到…）统一在这里兜底：
+// 打印带上下文的错误信息即可，单次演示脚本没有「继续对话」可言，退出是合理结局
+void main().catch((err) =&gt; {
+  console.error(`\n[出错了] ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});</code></pre>
+        </figure>
+
+        <h3>5.3 运行步骤</h3>
+        <p>前置要求：Node.js 20 或更高版本（Node 20+ 自带原生 <code>fetch</code>，与第 00 章的环境要求一致）。进入快照目录 <code>code/ch01-v0.0/</code>，三步起跑：</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / PowerShell 通用</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code># 1. 安装开发依赖（只有 typescript / tsx / @types/node，运行时零依赖）
+npm install
+
+# 2. 配置模型接入（二选一，见下文）
+
+# 3. 运行演示（在本目录下运行——演示二会读取本目录的 package.json）
+npm start</code></pre>
+        </figure>
+        <div class="callout callout-tip">
+          <p>第 3 步的括号提醒别跳过：演示二的问题是「请读取 package.json」，模型给出的路径是相对路径——请务必<strong>在快照目录里</strong>运行 <code>npm start</code>，否则读到的是别的项目的 package.json（或直接报文件不存在）。</p>
+        </div>
+        <p>模型接入通过 4 个环境变量选择（即 4.7 节的四件套），印证课程论点「Model 可替换，Harness 是重点」：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>变量</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>LLM_PROVIDER</code></td><td><code>anthropic</code> 或 <code>openai</code>（后者指一切 OpenAI 兼容端点）</td></tr>
+              <tr><td><code>LLM_API_KEY</code></td><td>对应平台的 API Key</td></tr>
+              <tr><td><code>LLM_BASE_URL</code></td><td>端点地址（Anthropic 默认官方地址；OpenAI 兼容端点通常必填）</td></tr>
+              <tr><td><code>LLM_MODEL</code></td><td>模型名（Anthropic 默认 <code>claude-sonnet-5</code>；OpenAI 兼容端点必填）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>与第 00 章的衔接：那里设置的 <code>ANTHROPIC_API_KEY</code> / <code>DEEPSEEK_API_KEY</code> 是给 curl 练习用的；miniharness 统一读上表 <code>LLM_</code> 前缀的四件套，把 key 的值复制到 <code>LLM_API_KEY</code> 即可。</p>
+        <p><strong>方式一：Anthropic 官方 API。</strong></p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / zsh — Anthropic 官方 API</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>export LLM_PROVIDER=anthropic
+export LLM_API_KEY=sk-ant-xxxxxxxx
+# 可选：export LLM_MODEL=claude-sonnet-5
+npm start</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell — Anthropic 官方 API</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code>$env:LLM_PROVIDER = "anthropic"
+$env:LLM_API_KEY  = "sk-ant-xxxxxxxx"
+npm start</code></pre>
+        </figure>
+        <p><strong>方式二：OpenAI 兼容端点</strong>（DeepSeek / GLM / Qwen 等国产模型均可）。</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash / zsh — 以 DeepSeek 为例</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>export LLM_PROVIDER=openai
+export LLM_API_KEY=sk-xxxxxxxx
+export LLM_BASE_URL=https://api.deepseek.com/v1
+export LLM_MODEL=deepseek-chat
+npm start</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell — 以智谱 GLM 为例</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code>$env:LLM_PROVIDER = "openai"
+$env:LLM_API_KEY  = "xxxxxxxx"
+$env:LLM_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
+$env:LLM_MODEL    = "glm-4-plus"
+npm start</code></pre>
+        </figure>
+        <p>更多兼容端点的 Base URL 与模型名速查表见快照 <code>README.md</code>。两个贴心细节：类型检查用 <code>npm run typecheck</code>（不产出文件）；未配置环境变量时运行 <code>npm start</code> 不会报堆栈错误，而是打印上述两种方式的完整配置引导后退出（4.7 + 4.8 节讲过的机制）。</p>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>跑一遍演示共发起 3 次模型调用（演示一 1 次、演示二 2 次），合计消耗数千 token。量级参考：用 <code>claude-sonnet-5</code>（$3/百万输入 token、$15/百万输出 token）单次完整运行约 0.01~0.02 美元；用 DeepSeek 等低价模型约为其十分之一到几十分之一（视缓存命中情况）。反复运行把玩，花费也在几角人民币量级。</p>
+        </div>
+
+        <h3>5.4 运行演示</h3>
+        <p>下面是一次<strong>真实运行记录</strong>：按方式二接入 DeepSeek（<code>deepseek-chat</code>），在快照目录里 <code>npm start</code> 一跑到底。读的时候请对照第 1 节的验收标准，亲手指出协议三步的位置：「tool_use 块」那一行是<strong>模型的提议</strong>，「已读取 package.json」是<strong>本地执行</strong>，「第 3 步」标题下发生的是<strong>tool_result 回填</strong>——最后 <code>stopReason = end_turn</code>，模型收工：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">终端 — npm start（code/ch01-v0.0）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">npm start</span>
+
+<span class="t-dim">&gt; miniharness@0.0.0 start
+&gt; tsx src/main.ts</span>
+
+miniharness v0.0 —— 与模型对话（模型：openai / deepseek-chat）
+
+═══ 演示一：纯文本一问一答 ═══
+
+发送 user 消息：用一两句话回答：AI Agent 和普通聊天机器人的区别是什么？
+
+模型回复（stopReason = end_turn）：
+AI Agent（智能体）的核心区别在于它具备**自主规划、执行任务和使用工具**的能力，能主动分解复杂目标并调用外部资源（如API、数据库）去完成闭环操作；而普通聊天机器人只依赖预设规则或大模型进行被动问答，无法独立决策和采取实际行动。
+
+═══ 演示二：tool use 协议手动走一遍 ═══
+
+发送 user 消息：请读取 package.json，告诉我这个项目的名字和启动命令。
+
+── 第 1 步：带上工具定义发起请求 ──
+模型停止生成，stopReason = tool_use —— 它在等我们执行工具：
+  tool_use 块  id=call_00_U6JS2cxrZcaD3Pr9sHt47229  name=read_file  input={"path":"package.json"}
+
+── 第 2 步：手动执行工具（模型只提议，执行的是我们）──
+  已读取 package.json（406 字符）
+
+── 第 3 步：把 tool_result 以 user 角色回填，再次请求 ──
+最终回答（stopReason = end_turn）：
+根据 `package.json` 文件：
+
+- **项目名称**：`miniharness`
+- **启动命令**：`npm start`（对应脚本 `"start": "tsx src/main.ts"`）
+
+刚才第 1~3 步的抄写与回填，你就是 Harness 本身。第 02 章把这套流程写成循环，交给代码去转。</pre>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">真实运行记录（节选）</p>
+          <p><strong>采集环境</strong>：以上采集自一次真实运行（Windows 10、Node v24，经 Git Bash 将 stdout 重定向到文件采集；DeepSeek <code>deepseek-chat</code>，<code>LLM_BASE_URL</code> 用的是不带 <code>/v1</code> 的 <code>https://api.deepseek.com</code>——DeepSeek 两种写法都接受，README 速查表给的是带 <code>/v1</code> 的规范写法）。因为只重定向了 stdout，本机 npm 全局配置在 stderr 产生的两行 warn 噪声不在记录中（真实终端里它们会出现在最开头）；除此之外即 stdout 逐字全文。</p>
+          <p><strong>与你的输出会不同之处</strong>：模型的回答是它实际输出的 Markdown 源文（<code>**</code>、反引号都在），终端不渲染 Markdown，原样保留。若按方式一配置 Anthropic，首行横幅会显示 <code>anthropic / claude-sonnet-5</code>，tool_use 块的 id 形如 <code>toolu_…</code>——上面 <code>call_…</code> 风格的 id 是 DeepSeek 经 OpenAI 兼容适配层返回的。要注意：模型的措辞与 tool_use 的 id 每次运行都会不同。</p>
+          <p><strong>跑通标准</strong>：判断跑通的标准不是「输出一模一样」，而是：两段演示完整走完、演示二的三步清晰可辨、最终回答与 package.json 的事实相符。若你的运行走进「模型没有发起工具调用」或「又提出了新的工具调用」分支——这是模型的概率性行为，不是你配错了，重跑一次即可（花费很小）。</p>
+        </div>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道只改一个字符串，观察模型的决策变化；第二道给脚本添第二个工具，体验「说明书 + 分发」的雏形；第三道故意破坏协议，亲眼看 API 的校验有多严格。</p>
+
+        <details class="exercise">
+          <summary>练习 1-1：改问题，观察模型「用不用工具」的决策</summary>
+          <div class="exercise-body">
+            <p>把 <code>main.ts</code> 里演示二的问题 <code>q2</code> 改成一个<em>不需要读文件</em>的问题（比如「你好，用一句话介绍你自己。」），重新运行，观察输出走了哪个分支、<code>stopReason</code> 是什么；再改回一个必须读文件的问题验证 <code>tool_use</code> 重新出现。进阶：不改问题，改 <code>READ_FILE_TOOL</code> 的 <code>description</code>（比如改成「查询天气预报」这种误导文案），看模型还会不会调用它。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>改成闲聊问题后，模型不会发起工具调用，脚本走进 <code>toolUses.length === 0</code> 的分支，打印「模型没有发起工具调用（stopReason = end_turn），直接回答：…」后提前返回——演示二的第 2、3 步根本不会发生。这说明<strong>是否调用工具是模型的自主决策</strong>：它按「问题需不需要外部信息」来判断，而不是「给了工具就一定用」。</p>
+                <p>进阶实验的预期：把 description 改成误导文案后，模型大概率不再调用 <code>read_file</code>（它看到的说明书写着「查询天气预报」，与读文件的问题对不上），转而直接回答甚至声称自己无法读取文件。这印证了 4.2 节的论断——<strong>模型主要靠 description 决定何时调用</strong>，工具描述是写给模型看的文案，描述失真，决策就失真（第 03 章工具设计原则会正式展开这条纪律）。做完记得把 description 改回去。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 1-2：给脚本添第二个工具 list_files</summary>
+          <div class="exercise-body">
+            <p>只有一个工具时，模型「选工具」的环节形同虚设。请给 <code>main.ts</code> 增加第二个工具定义 <code>list_files</code>（列出目录下的文件名），把两个工具都发给模型，并把第 2 步的执行代码改成按 <code>tu.name</code> 分发。然后把问题改成「先看看当前目录里有什么文件，再告诉我这个项目的名字和启动命令。」，观察模型如何在两个工具之间选择。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>第一步，在 <code>READ_FILE_TOOL</code> 旁边加第二份「说明书」，并把 import 行补上 <code>readdir</code>：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/main.ts（练习答案，非快照代码）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>import { readdir, readFile } from "node:fs/promises";
+
+// 练习 1-2：第二个工具定义（与 READ_FILE_TOOL 并列）
+const LIST_FILES_TOOL: ToolDef = {
+  name: "list_files",
+  description: "列出指定目录下的文件与子目录名，适合先了解项目结构再决定读哪个文件。",
+  input_schema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "目录路径，默认为当前目录" },
+    },
+    required: [],
+  },
+};</code></pre>
+                </figure>
+                <p>第二步，把两处 <code>provider.chat(...)</code> 的工具清单都改成 <code>tools: [READ_FILE_TOOL, LIST_FILES_TOOL]</code>（第 1 步与第 3 步各一处——别忘了第 3 步，工具定义随每次请求发送）。第三步，把第 2 步的执行循环改成按名分发：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/main.ts（练习答案，替换第 2 步的执行循环）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>  const results: ContentBlock[] = [];
+  for (const tu of toolUses) {
+    let output: string;
+    if (tu.name === "read_file") {
+      output = await readFile(String(tu.input.path), "utf-8");
+    } else if (tu.name === "list_files") {
+      const dir = typeof tu.input.path === "string" &amp;&amp; tu.input.path !== "" ? tu.input.path : ".";
+      output = (await readdir(dir)).join("\n");
+    } else {
+      output = `错误：未知工具 "${tu.name}"`;
+    }
+    console.log(`  已执行 ${tu.name}（返回 ${output.length} 字符）`);
+    results.push({ type: "tool_result", tool_use_id: tu.id, content: output });
+  }</code></pre>
+                </figure>
+                <p>预期观察：模型通常先提议 <code>list_files</code>；拿到文件清单后，第 3 步的再次请求里它很可能<em>又</em>提议 <code>read_file</code>——这时脚本会打印「模型又提出了新的工具调用。手动流程到此为止」并退出。别沮丧，这一幕正是本练习最有价值的观察：<strong>一次手动往返根本不够用，多步任务天然需要循环</strong>。另外注意「未知工具」分支返回的是错误字符串而不是抛异常——第 02 章 <code>tools.ts</code> 的注册表（工具数组 + 按名分发）就是把你刚写的这段分发代码工程化。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 1-3：故意回错 tool_use_id，观察 API 报 400</summary>
+          <div class="exercise-body">
+            <p>2.3 节说配对是「铁律」，眼见为实：把第 2 步组装 tool_result 的那行代码里的 <code>tool_use_id: tu.id</code> 故意改错，重新运行，观察第 3 步的请求发生什么。看完改回来。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>改法（在 id 后拼一段字符串即可）：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">src/main.ts（练习答案，故意改错，看完请改回）</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>    results.push({ type: "tool_result", tool_use_id: `${tu.id}-broken`, content: fileText });</code></pre>
+                </figure>
+                <p>预期结果：第 3 步的请求被端点拒绝，脚本由结尾的兜底 catch 打印形如「<code>[出错了] OpenAI 兼容端点请求失败（HTTP 400）：…</code>」（或 Anthropic 版的对应文案）后退出。错误正文各家措辞不同，但都指向同一件事：存在没有配对结果的 tool_use，或 tool_result 引用了不存在的调用 id。顺便验证了 4.4 节「报错带正文」的价值——正文直接告诉你错在配对上。若你的端点竟然没报错（个别兼容端点校验较松），可以再试更狠的破坏：把 <code>results.push</code> 整行注释掉（彻底漏回填）。校验严格度的参差本身也是「兼容端点」生态的现实一课。</p>
+                <div class="callout callout-tip">
+                  <p>这类「故意让它错一次」的实验同样花真金白银——被 400 拒绝的那次请求通常不计费（请求在校验阶段就被拦下，各平台口径略有差异），但同一次运行里前两次成功请求照常计费。量级很小（一次数千 token，低价模型不到一分钱），买一次「亲眼见过 400」很划算。</p>
+                </div>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：环境变量明明设了，程序却说「尚未配置」</p>
+          <p>症状：<code>npm start</code> 打印「尚未配置模型接入信息（缺少 LLM_PROVIDER / LLM_API_KEY 环境变量）」。四种最常见的成因：其一，<strong>在 PowerShell 里照抄了 bash 的 <code>export</code> 写法</strong>——PowerShell 设环境变量的语法是 <code>$env:LLM_API_KEY = "..."</code>（5.3 节的双轨示例照抄即可）；其二，环境变量只在<strong>设置它的那个终端会话</strong>里生效——换了窗口、或在 VS Code 里新开了集成终端，都要重设；其三，用 <code>setx</code> 写入的是永久变量，但只对<strong>新开的</strong>终端生效，当前窗口读不到；其四，变量名拼错（如 <code>LLM_APIKEY</code> 少了下划线）。自查一行命令：bash 下 <code>echo $LLM_PROVIDER</code>，PowerShell 下 <code>echo $env:LLM_PROVIDER</code>——有输出才算设置成功。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：tool_result 配对或角色写错，HTTP 400</p>
+          <p>症状：回填后的请求被 API 以 400 拒绝。自己手写协议往返时四种典型犯法：模型一次提议了多个工具而你只回填了一个（漏配对）；<code>tool_use_id</code> 抄错或写成了工具名；tool_result 放进了 <code>assistant</code> 角色的消息（角色写错——它必须在 user 侧）；带 tool_use 的那条 assistant 回复<strong>没有原样入历史</strong>，导致 API 找不到 tool_result 引用的调用。快照 <code>main.ts</code> 的写法（原样 push 回复 → 逐个按 <code>tu.id</code> 配对 → 单条 user 消息回填）天然避开全部四种；练习 1-3 就是主动踩一次这个坑，踩过就有免疫力。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：stopReason = "max_tokens"——半截回答别当完整结论</p>
+          <p>模型输出触到 <code>max_tokens</code> 上限时会被硬生生掐断：不报错、不提示，回复看起来一切正常，其实是半截话。本章快照的上限由适配层兜底为 4096（<code>req.maxTokens ?? 4096</code>），日常演示够用；想亲眼复现，把演示一的调用改成 <code>provider.chat({ messages: [...], maxTokens: 30 })</code>，你会看到回答戛然而止、<code>stopReason = max_tokens</code>。记住这个信号的含义（2.4 节的表），别把截断结果当完整结论——第 02 章的 agent loop 会显式检查它并向用户提示。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：Windows / PowerShell 的老问题，回第 00 章查</p>
+          <p>终端中文乱码、用 <code>Invoke-RestMethod</code> 手动重放请求时「看不到回答」或响应乱码——这些第 00 章<a href="ch00-intro.html#sec-pitfalls">常见坑</a>的坑 4 / 坑 5 已详细拆解，一句话不再重复。本章 <code>npm start</code> 直接跑 Node、不经 <code>Invoke-RestMethod</code>，通常不会踩坑 5；只有当你想用 PowerShell 手动重放请求调试时才需要回看。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="LLM API 是无状态服务：服务端不保存任何会话，模型能看到的只有本次请求 messages 数组里的内容。想让它「记得」，唯一的办法就是把历史全量重发——这正是本章演示二每一步都往数组里追加消息的原因。">
+          <p class="quiz-q">1. 用代码连续问模型两个问题，第二问依赖第一问的回答。正确做法是？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 直接发第二问——服务端记得上一轮聊了什么</button></li>
+            <li><button type="button" class="quiz-option">B. 在第二问的文字里写明「参考你上一次的回答」即可</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 把第一问和模型的回答都放进 messages 数组，连同第二问一起全量发送</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="id 是这次工具调用的唯一标识：模型可能一次提议多个调用，回填时每个 tool_result 的 tool_use_id 必须与对应 tool_use 的 id 一致，API 会严格校验（配对缺失或错误直接 400，练习 1-3 可复现）。">
+          <p class="quiz-q">2. tool_use 块里的 id 字段是干什么用的？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 回填结果时 tool_result 的 tool_use_id 要与它配对，API 会校验</button></li>
+            <li><button type="button" class="quiz-option">B. 标识本次 HTTP 请求，便于向平台反馈问题</button></li>
+            <li><button type="button" class="quiz-option">C. 模型内部的推理编号，Harness 可以忽略</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="内部标准（Anthropic 语义）里没有 tool 角色：工具结果被视为「环境的输入」，与用户消息同侧，以 user 消息 content 数组里的 tool_result 块回传。role:&quot;tool&quot; 是 OpenAI 格式的表达方式，由适配层在边界转换。">
+          <p class="quiz-q">3. 在本课内部标准（Anthropic 语义）中，工具执行结果以什么形式发回模型？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 一条独立的 role:"tool" 消息</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. user 消息 content 数组里的 tool_result 块，带 tool_use_id</button></li>
+            <li><button type="button" class="quiz-option">C. 拼进下一条 user 消息的纯文本，注明「工具结果：」</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="OpenAI 格式的 arguments 是 JSON 字符串（Anthropic 的 input 则是现成的对象），必须 JSON.parse 才能用。llm.ts 的 parseToolArguments 专职做这件事，还防住了空串与坏 JSON 两种真实会出现的输入。">
+          <p class="quiz-q">4. OpenAI 兼容端点返回的 tool_calls[].function.arguments 与内部 tool_use 块的 input 有什么差别？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. arguments 是 JSON 字符串，必须 JSON.parse 成对象后才能当 input 用</button></li>
+            <li><button type="button" class="quiz-option">B. 两者完全相同，可以直接赋值</button></li>
+            <li><button type="button" class="quiz-option">C. arguments 是参数对象的数组，取第一个元素即可</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="main.ts 只依赖 LLMProvider 接口，createProvider 按环境变量决定实例化哪个 Provider——换模型 = 换 LLM_ 四件套的值，代码零改动。这就是「Model 可替换，Harness 是重点」在架构上的兑现。">
+          <p class="quiz-q">5. 把本章演示从 DeepSeek 切到 Anthropic 官方 API，需要改多少代码？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 重写 main.ts 里的请求与解析逻辑</button></li>
+            <li><button type="button" class="quiz-option">B. 把 import 换成 AnthropicProvider 并改两处构造调用</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 一行代码都不用改，只改 LLM_ 前缀的环境变量</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch01 快照在本机跑通，npm start 完整输出两段演示</span></label></li>
+          <li><label><input type="checkbox"> <span>能在演示二的输出里指出三步：tool_use 提议 → 手动执行 → tool_result 回填</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出 stopReason 的 end_turn / tool_use / max_tokens 各自含义</span></label></li>
+          <li><label><input type="checkbox"> <span>能解释「API 无状态」以及 messages 数组扮演的角色</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出 Anthropic 语义与 OpenAI 兼容格式的至少两处差异，并解释为什么换模型只需改环境变量</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://platform.claude.com/docs/en/api/messages" target="_blank" rel="noopener">Anthropic Messages API 参考</a> —— 请求与响应每个字段的权威定义，对照 llm.ts 的类型层读，看看我们「刻意不建模」了哪些字段。</li>
+          <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Anthropic tool use 官方文档</a> —— 本章拆解的每条协议规则（配对校验、user 角色回填）都能在此找到出处，还有强制调用等本章未涉及的进阶用法。</li>
+          <li><a href="https://platform.openai.com/docs/api-reference/chat" target="_blank" rel="noopener">OpenAI Chat Completions API 参考</a> —— 「兼容端点」们模仿的原始格式；对照 toOAIMessages 的每一步转换读，两种方言的差异一目了然。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 02 章《最小 Agent Loop》——把你本章人肉执行的「提议 → 执行 → 回填 → 再决策」写成不到一百行的循环 <code>agent.ts</code>，配上 read_file / list_files / run_command 三个基础工具，miniharness 从「能对话」变成「会干活」。本章的 <code>llm.ts</code> 将被下一章快照原封不动地沿用——你已经写好了这个框架的第一块基石。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

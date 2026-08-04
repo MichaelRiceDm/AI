@@ -1,0 +1,1160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch05 上下文工程 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch05-context" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">进阶篇 · ch05 · miniharness v0.4</p>
+          <h1>上下文工程</h1>
+          <p class="chapter-meta">本章产出：extensions/context（token 估算 + 自动压缩 + prompt cache 命中观测）＝ miniharness v0.4（快照 code/ch05-v0.4）</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">关于第 04 章</p>
+          <p>本章快照的 <code>kernel/</code> 四文件、<code>extensions/file-tools/</code>、<code>extensions/memory/</code>、<code>prompts.ts</code>，同<a href="ch04-prompt-memory.html">第 04 章《System Prompt 与记忆》</a>的 v0.3 快照<strong>逐字节一致</strong>——system prompt 的分节组装与 AGENT.md 项目记忆机制在那一章有完整拆解，本章不再重复。本章新增的一切都集中在一个新目录：<code>extensions/context/</code>（三个文件），加上 <code>main.ts</code> 三行接线。</p>
+        </div>
+
+        <p>这一章要清算一笔从第 02 章就挂着的账。内核 <code>agent.ts</code> 里 <code>messages</code> 字段的注释写得很直白：「跨会话记忆见第 04 章，上下文压缩见第 05 章——它们都建立在这个数组之上」。这个数组只增不减：每一轮对话、每一次工具调用的结果，都会原样常驻在里面，随会话推进单调增长，从不瘦身。第 04 章刚给它的邻居 system prompt 添了常驻的项目记忆，还顺手埋了一句伏笔——「system prompt 每轮开头一模一样」会在本章变成红利（prompt caching）。本章接着处理 <code>messages</code> 本身：miniharness 要学会自己判断「这段历史是不是快装不下了」、自己决定「装不下了该扔掉什么」，并顺手观测「服务端到底有没有偷偷帮我省钱」。和第 04 章一样，这仍然是内核冻结之后的一次纯扩展演进——三个新文件，内核一行未动。</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：学会给 Agent 的对话历史做「预算管理」——本地估算 token、用真实用量持续校准、达到阈值时用可替换的策略自动压缩，并能看懂 prompt cache 命中率这盏「免费仪表」在说什么。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>跑通快照 <code>code/ch05-v0.4</code>：能用 <code>/context</code> 命令查看当前估算系数、历史 token 数、压缩阈值与已触发压缩次数；把 <code>CONTEXT_TOKEN_THRESHOLD</code> 调低后，能在终端亲眼看到 <code>⊙ 上下文压缩触发</code> 与 <code>⧉ prompt cache 命中</code> 两类提示行；</li>
+          <li>能说清 <code>tokenizer.ts</code> 的两步走：先按字符数粗估，再用真实 <code>usage.inputTokens</code> 做指数滑动平均校准，并说出为什么整个设计取舍都偏向「宁可估多、不要估少」；</li>
+          <li>能说清 <code>CompressionStrategy</code> 接口为什么把「要不要压」（阈值判断，<code>index.ts</code>）和「怎么压」（策略函数，<code>strategies.ts</code>）拆成两层，以及默认策略为什么刻意不调用模型生成真摘要；</li>
+          <li>能用本章的实测数据说明「压缩 vs 缓存命中率」这一对真实的工程取舍——上下文工程里没有免费午餐。</li>
+        </ul>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 历史只增不减：一个从第 02 章就在的伏笔</h3>
+        <p>先把术语落定：从第 00 章起，「token」一直是随口带过的计费单位，本章要把它当成正经的技术对象来处理，值得先说清楚它到底是什么。<strong>token</strong> 是模型处理与计费的最小单位——不是字符，也不是单词，而是由各家模型私有的分词算法（tokenizer）切出来的片段：英文常见一个单词对应 1~2 个 token，中文常见 1~2 个汉字对应 1 个 token。模型的输入、输出、账单，全部以 token 计数，而不是字符数或单词数。正因为切法是各家私有的，外部想知道「这段文本到底值多少 token」，除非拿到官方分词器，否则算不出精确值——这正是本章需要「估算」的根源。</p>
+        <p>Agent 的全部记忆就是 <code>messages</code> 数组（第 02 章 2.2 节），这一点从未变过。冻结内核对它的注释写得很直白：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export class Agent {
+  /** 对话历史（messages 数组）就是 Agent 的全部记忆。
+   *  跨会话记忆见第 04 章，上下文压缩见第 05 章——它们都建立在这个数组之上 */
+  private messages: ChatMessage[] = [];</code></pre>
+        </figure>
+        <p>这个数组只增不减：每一轮用户提问、每一次模型回复、每一次工具调用的入参与结果，全部原样留在里面，作为下一轮请求的一部分被重新发送——第 02 章讲过「模型无状态、历史靠 Harness 每轮重发」，这既是 Agent 有记忆的原因，也是它的代价来源。两个问题会随会话变长同时发作：其一，<strong>成本</strong>——每一轮请求都要把全部历史重新发送、重新计费，工具调用越密集（比如反复 <code>read_file</code>），账单涨得越快；其二，<strong>上限</strong>——模型的上下文窗口是有限的（几万到几十万 token 不等），不管不顾地涨下去，某一轮迟早会因为超出窗口而请求失败，而且往往发生在一次长任务进行到一半、最不方便重来的时刻。本章要解决的就是这两件事：先度量，再决定何时、如何瘦身。</p>
+
+        <h3>2.2 第一步：用字符数估算 token（不是精确计算）</h3>
+        <p>要判断「历史是不是快装不下了」，第一件事是把它换算成 token 数——但模型的分词器（tokenizer）是各家私有的实现，本课程一直坚持零运行时依赖（D3/D5），不会为了这件事去装一个厂商专属的分词库。于是 <code>tokenizer.ts</code> 选择了业界通用的替代方案：按字符数粗估。</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/tokenizer.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/context/tokenizer.ts —— token 估算与用真实 usage 校准（第 05 章新增）
+//
+// 为什么需要「估算」：本课程零运行时依赖，不引入任何官方 tokenizer 库（那本身就是
+// 一个不小的依赖，且每家模型的分词器都不同，装哪个都不通用）。业界通用的做法是按
+// 字符数粗估——OpenAI 官方文档就建议英文按 4 字符/token。中文字符通常比英文「更贵」
+// （常见 1~2 字符/token），这里选一个更保守的默认系数：宁可估多、不要估少——
+// 压缩触发晚了会真的爆上下文窗口，触发早了不过是多压缩一次，代价不对等。
+
+import type { ChatMessage } from "../../kernel/llm.js";
+
+/** 估算系数的初始值：约定「每 1 个 token 对应 3 个字符」。这不是精确值，
+ *  只是一个合理的起点——calibrate() 会用真实 usage 很快把它修正到贴近实际的水平 */
+export const DEFAULT_CHARS_PER_TOKEN = 3;
+
+/** 统计一条消息「看得见的文本」总字符数：文本块、工具结果原样计入；
+ *  工具调用的入参按 JSON 序列化后的长度计入（模型确实要为这段 JSON 付费） */
+function messageChars(message: ChatMessage): number {
+  if (typeof message.content === "string") return message.content.length;
+  return message.content.reduce((sum, block) =&gt; {
+    if (block.type === "text") return sum + block.text.length;
+    if (block.type === "tool_result") return sum + block.content.length;
+    if (block.type === "tool_use") return sum + block.name.length + JSON.stringify(block.input).length;
+    return sum;
+  }, 0);
+}
+
+/** 估算整段对话历史的字符数。注意不含 system prompt——before_request 钩子的签名
+ *  （内核冻结、不可再改）只传 messages，拿不到 system；system 由 AGENT.md 记忆撑大后
+ *  也可能有数千字符，这是本估算的已知局限。这个局限在实践中问题不大——见下方
+ *  TokenCalibrator 的说明：它恰好让校准系数偏向保守，与「宁可估多」的取舍同向 */
+export function estimateHistoryChars(messages: ChatMessage[]): number {
+  return messages.reduce((sum, m) =&gt; sum + messageChars(m), 0);
+}
+
+/** 估算整段对话历史的 token 数 */
+export function estimateHistoryTokens(messages: ChatMessage[], charsPerToken = DEFAULT_CHARS_PER_TOKEN): number {
+  return Math.ceil(estimateHistoryChars(messages) / charsPerToken);
+}</code></pre>
+        </figure>
+        <p>三个要点。其一，<code>messageChars</code> 只统计模型「真正要读」的部分：文本块的可见文字、工具结果的原始内容、工具调用入参序列化后的 JSON 长度——这些都是要被塞进请求体、由模型逐字处理的字符。其二，系数选 <code>3</code>（每 3 个字符算 1 个 token）是刻意的折中：英文常见约 4 字符/token，中文常见约 1~2 字符/token，3 介于两者之间、偏向保守。其三，也是贯穿全章的取舍：<strong>宁可估多，不要估少</strong>。理由很直接——压缩触发晚了会真的撑爆上下文窗口，触发早了不过是多压缩一次，两种偏差的代价完全不对等，设计上自然要向安全的一侧倾斜。</p>
+
+        <h3>2.3 第二步：用真实 usage 校准估算系数</h3>
+        <p>字符估算终究是猜的，必然有系统性偏差——这时候「校准」登场：内核在第 03 章定稿冻结前，就已经把每次请求的真实 token 用量透传出来了（详见<a href="ch03-tools-extensions.html">第 03 章</a> 3.3 / 4.8 节），本章是这份数据的第一个真正使用者。<code>TokenCalibrator</code> 做的事情像厨房秤校零：每次拿到真实 <code>usage.inputTokens</code>，就用它反推一个更准的系数，再和旧系数做指数滑动平均，避免被单次异常值带偏：</p>
+        <figure class="code-block" data-lang="ts" data-add="26,31,32">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/tokenizer.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/**
+ * 用真实 usage 持续校准估算系数。
+ *
+ * 用法：每次请求前记下「估算字符数」，拿到响应的真实 usage 后调用 calibrate()——
+ * 用「这次实际发了多少字符」除以「官方说消耗了多少 input token」反推一个更准的
+ * 系数，再与旧系数做指数滑动平均（避免单次异常 usage 把系数带偏太多）。
+ *
+ * 有意思的副作用：传入 calibrate() 的「估算字符数」只统计了 messages 数组，
+ * 不含 system prompt 与工具定义的开销，而真实 inputTokens 是三者之和——分母天然
+ * 偏大，算出来的系数会偏保守（意味着未来同样字符数会被估成更多 token）。这恰好
+ * 顺着「宁可估多不要估少」的取舍走，不需要额外代码去单独跟踪 system/tools 的体积。
+ */
+export class TokenCalibrator {
+  private charsPerToken: number;
+
+  constructor(initial: number = DEFAULT_CHARS_PER_TOKEN) {
+    this.charsPerToken = initial;
+  }
+
+  /** 当前估算系数（每 token 对应几个字符） */
+  current(): number {
+    return this.charsPerToken;
+  }
+
+  /** smoothing 是滑动平均的权重：越大越快跟随最新一次实测，默认 0.3 是「较快跟随但不至于抖动」的经验值 */
+  calibrate(estimatedChars: number, actualInputTokens: number, smoothing = 0.3): void {
+    if (estimatedChars &lt;= 0 || actualInputTokens &lt;= 0) return;
+    const observed = estimatedChars / actualInputTokens;
+    // 限幅：网络抖动、端点返回诡异 usage 等异常情况下，单次实测值可能离谱，
+    // 裁到 [1, 8] 这个明显合理的区间内，避免一次坏数据把系数带崩
+    const clamped = Math.min(Math.max(observed, 1), 8);
+    this.charsPerToken = this.charsPerToken * (1 - smoothing) + clamped * smoothing;
+  }
+}</code></pre>
+        </figure>
+        <p>这段头注释里有个「有意思的副作用」值得反复读：<code>calibrate()</code> 的分母（真实 <code>inputTokens</code>）天然比分子对应的真实体量要大（因为它还包含了估算没有覆盖的 system prompt 与工具定义），这会把算出来的系数往「偏小」的方向推——而系数偏小意味着未来同样字符数会被估成更多 token（估算偏保守），恰好继续顺着 2.2 节「宁可估多」的方向走，不需要专门写代码去跟踪 system/tools 的体积。设计上「凑巧」对齐的两个偏差方向，其实是刻意的：知道分母天然偏大，才敢放心地不去纠正它。</p>
+        <p>代入具体数字体会一下：假设某一轮 <code>messages</code> 数组估算出 3000 字符，而这一轮请求里 system prompt 与工具定义额外占了约 100 个 token 的开销，于是真实 <code>usage.inputTokens</code> 报告为 1000（而不是「只对应这 3000 字符」本该体现的、比如 900 左右）。<code>calibrate()</code> 算出的 <code>observed = 3000 / 1000 = 3.0</code>，比「纯粹对应这 3000 字符」的真实比例（<code>3000 / 900 ≈ 3.33</code>）更小——系数被向下拉。系数变小之后，以后同样估算出 3000 字符，换算成的 token 数反而更多（<code>3000 / 3.0 = 1000</code>，而不是 <code>3000 / 3.33 ≈ 900</code>）：估计偏多，正是「宁可估多」这个方向。</p>
+
+        <h3>2.4 自动压缩：先问「要不要」，再问「怎么压」</h3>
+        <p>估算和校准解决了「知道现在有多少 token」，接下来是「知道了以后怎么办」。miniharness 把这件事拆成两层判断，挂在内核第 03 章就预留好的 <code>before_request</code> 切点上——五个 hook 切点里，这是本章第一次真正派上用场的一个：</p>
+        <svg viewBox="0 0 900 220" role="img" aria-label="before_request 钩子的压缩判断流程：agent.ts 把当前 messages 数组交给 before_request 钩子；钩子先用 tokenizer.ts 估算 token 数并与阈值比较；未达到阈值时原样返回、messages 不变，直接进入 provider.chat；达到阈值时改为交给 strategies.ts 的压缩策略处理，返回值替换持久的 messages 状态后再进入 provider.chat">
+          <rect class="diagram-box" x="20" y="70" width="170" height="70" rx="10"/>
+          <text class="diagram-text" x="105" y="98" text-anchor="middle" font-size="13">messages 数组</text>
+          <text class="diagram-text-dim" x="105" y="118" text-anchor="middle" font-size="11">当前完整对话历史</text>
+
+          <line class="diagram-line" x1="190" y1="105" x2="228" y2="105"/>
+          <polyline class="diagram-line" points="220,100 228,105 220,110" fill="none"/>
+
+          <rect class="diagram-box-accent" x="230" y="70" width="210" height="70" rx="10"/>
+          <text class="diagram-text" x="335" y="94" text-anchor="middle" font-size="13">before_request 钩子</text>
+          <text class="diagram-text-dim" x="335" y="112" text-anchor="middle" font-size="11">估算 token（tokenizer.ts）</text>
+          <text class="diagram-text-dim" x="335" y="128" text-anchor="middle" font-size="11">与阈值比较</text>
+
+          <polyline class="diagram-line" points="440,90 680,90" fill="none"/>
+          <polyline class="diagram-line" points="672,85 680,90 672,95" fill="none"/>
+          <text class="diagram-text-dim" x="560" y="62" text-anchor="middle" font-size="11">未达阈值：原样返回，messages 不变</text>
+
+          <line class="diagram-line" x1="335" y1="140" x2="335" y2="173"/>
+          <polyline class="diagram-line" points="330,165 335,173 340,165" fill="none"/>
+          <text class="diagram-text-dim" x="405" y="160" text-anchor="middle" font-size="11">达到阈值</text>
+
+          <rect class="diagram-box" x="235" y="176" width="200" height="64" rx="10"/>
+          <text class="diagram-text" x="335" y="200" text-anchor="middle" font-size="13">strategy(messages)</text>
+          <text class="diagram-text-dim" x="335" y="218" text-anchor="middle" font-size="11">strategies.ts：压缩历史</text>
+
+          <polyline class="diagram-line" points="435,196 780,140" fill="none"/>
+          <polyline class="diagram-line" points="771,140 780,140 776,148" fill="none"/>
+
+          <rect class="diagram-box" x="680" y="70" width="200" height="70" rx="10"/>
+          <text class="diagram-text" x="780" y="94" text-anchor="middle" font-size="13">provider.chat(...)</text>
+          <text class="diagram-text-dim" x="780" y="112" text-anchor="middle" font-size="11">发送这一轮请求</text>
+          <text class="diagram-text-dim" x="780" y="128" text-anchor="middle" font-size="11">（09 章 trace 也挂在附近）</text>
+        </svg>
+        <p>「要不要压」是一个简单的数值比较（估算 token 数是否达到阈值），交给 <code>index.ts</code> 判断；「怎么压」是一整套算法（选哪些消息扔、怎么折叠），被抽成一个独立的类型：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/strategies.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export type CompressionStrategy = (input: CompressionInput) =&gt; ChatMessage[];</code></pre>
+        </figure>
+        <p>一个策略就是「给定当前历史，返回压缩后的新历史」的纯函数。这一拆分是本章设计的核心，3.2 节会展开讲为什么要拆、拆开之后换算法有多轻松。</p>
+
+        <h3>2.5 折叠的形状：一条摘要 + 保留的尾巴</h3>
+        <p>「压缩」具体做了什么？不是简单粗暴地砍掉一段历史，而是要小心保住 Anthropic Messages API 的硬性要求：<code>messages</code> 数组里 <code>user</code> / <code>assistant</code> 角色必须严格交替。默认的滑动窗口策略把这件事画成了下面的形状——早期历史被折叠成<strong>一条</strong>如实报告「省略了什么」的 <code>user</code> 摘要消息，最近几轮完整对话原样保留在后面：</p>
+        <svg viewBox="0 0 900 300" role="img" aria-label="对话历史压缩示意：压缩前是 9 条严格 user/assistant 交替的消息，前 3 条（强调色）是将被折叠的早期历史，后 6 条是最近几轮、原样保留；压缩后变成 7 条消息——1 条新合成的摘要 user 消息（强调色，如实报告省略了几条消息、几次工具调用）接上原样保留的 6 条尾部，交替关系仍然成立">
+          <text class="diagram-text" x="450" y="26" text-anchor="middle" font-size="13">压缩前：一次真实历史（9 条消息，严格 user / assistant 交替）</text>
+
+          <rect class="diagram-box-accent" x="58" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="98" y="85" text-anchor="middle" font-size="13">U</text>
+          <rect class="diagram-box-accent" x="146" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="186" y="85" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box-accent" x="234" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="274" y="85" text-anchor="middle" font-size="13">U</text>
+
+          <rect class="diagram-box" x="322" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="362" y="85" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="410" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="450" y="85" text-anchor="middle" font-size="13">U</text>
+          <rect class="diagram-box" x="498" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="538" y="85" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="586" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="626" y="85" text-anchor="middle" font-size="13">U</text>
+          <rect class="diagram-box" x="674" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="714" y="85" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="762" y="56" width="80" height="48" rx="8"/>
+          <text class="diagram-text" x="802" y="85" text-anchor="middle" font-size="13">U</text>
+
+          <text class="diagram-text-accent" x="186" y="120" text-anchor="middle" font-size="11">早期历史（将被折叠）</text>
+          <text class="diagram-text-dim" x="582" y="120" text-anchor="middle" font-size="11">最近几轮（原样保留，keepRecentTurns=3）</text>
+
+          <line class="diagram-line" x1="186" y1="132" x2="250" y2="180"/>
+          <polyline class="diagram-line" points="242,175 250,180 244,187" fill="none"/>
+          <line class="diagram-line" x1="582" y1="132" x2="606" y2="180"/>
+          <polyline class="diagram-line" points="600,174 606,180 602,188" fill="none"/>
+
+          <rect class="diagram-box-accent" x="170" y="185" width="160" height="50" rx="8"/>
+          <text class="diagram-text" x="250" y="215" text-anchor="middle" font-size="13">摘要（user）</text>
+
+          <rect class="diagram-box" x="346" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="386" y="215" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="434" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="474" y="215" text-anchor="middle" font-size="13">U</text>
+          <rect class="diagram-box" x="522" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="562" y="215" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="610" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="650" y="215" text-anchor="middle" font-size="13">U</text>
+          <rect class="diagram-box" x="698" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="738" y="215" text-anchor="middle" font-size="13">A</text>
+          <rect class="diagram-box" x="786" y="185" width="80" height="50" rx="8"/>
+          <text class="diagram-text" x="826" y="215" text-anchor="middle" font-size="13">U</text>
+
+          <text class="diagram-text" x="450" y="262" text-anchor="middle" font-size="13">压缩后：摘要 + 保留的尾部（7 条消息，交替关系仍成立）</text>
+          <text class="diagram-text-dim" x="450" y="284" text-anchor="middle" font-size="11">强调色 = 会被折叠 / 折叠后的摘要消息；其余为原样保留的消息</text>
+        </svg>
+        <p>注意压缩前后的消息计数：9 条变成 7 条——3 条早期历史被 1 条摘要取代，净减少 2 条，而不是简单地「删掉几条」。为什么恰好是这个形状（不能只删中间几条、也不能保留偶数条尾巴），4.6 节会结合真实代码逐行讲清楚这个不变量是怎么被保证的。</p>
+
+        <h3>2.6 prompt caching：服务端替你「记住」的免费部分</h3>
+        <p>压缩解决的是「主动瘦身」，而 prompt caching 是另一件顺带发生的好事：不少模型端点会识别出「这次请求的开头，和上次请求的开头一字不差」，于是跳过重复计算，把这部分输入按打折价（甚至免费）计费。第 03 章定稿冻结前就已经在 <code>TokenUsage</code> 里备好了这个字段（<a href="ch03-tools-extensions.html">第 03 章</a> 3.3 节）：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/llm.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+}</code></pre>
+        </figure>
+        <p><code>cacheReadTokens</code> 就是本轮命中缓存、按打折价计费的输入 token 数——本章是它的第一个真正观察者。第 04 章 2.4 节埋过一句伏笔：「system prompt 每轮开头一模一样」这件事，会在本章变成红利。这里兑现：system prompt（含 AGENT.md 记忆）稳定不变、越靠前越容易被缓存命中，这正是「记忆常驻且稳定前置」在缓存面前的先手棋。</p>
+        <p>需要划清的边界（也是本课程的教学口径）：本章<strong>只观测</strong>缓存命中，不实现缓存本身。DeepSeek 等 OpenAI 兼容端点的 prompt cache 是端点自动生效的——你这边不用做任何配置；Anthropic 的显式 <code>cache_control</code> 需要把 <code>ChatRequest.system</code> 从字符串改成带缓存标记的结构，会打破内核 <code>llm.ts</code> 「<code>system</code> 保持 <code>string</code>」的极简接口约定，所以本课只讲原理、放进第 8 节延伸阅读，不在 miniharness 里实现。</p>
+
+        <h3 id="sec-assistant-case">2.7 案例：本站 AI 助教如何做「上下文工程」</h3>
+        <p>你从第 00 章起就一直挂在页面右下角的「问助教」入口（<code>assets/js/assistant.js</code>），本身就是一个活的上下文工程范例——只是规模比本章的压缩机制小得多。它每次提问时，都会把「当前章节标题 + 当前小节 + 你选中的正文片段」拼进助教人设，组装成这次请求的 system prompt：</p>
+        <figure class="code-block" data-lang="js">
+          <figcaption class="code-head">
+            <span class="code-file">assets/js/assistant.js</span>
+            <span class="code-lang">js</span>
+          </figcaption>
+          <pre><code>  /* buildSystemPrompt: 把当前学习上下文拼进人设。
+   * ctx = { chapter, section, selection }（任意字段可空）。纯函数，供自测与 ch05 引用。 */
+  function buildSystemPrompt(ctx) {
+    ctx = ctx || {};
+    var lines = [PERSONA, "", "【当前学习上下文】"];
+    lines.push("- 章节：" + (ctx.chapter ? String(ctx.chapter).trim() : "（未知）"));
+    if (ctx.section) lines.push("- 当前小节：" + String(ctx.section).trim());
+    if (ctx.selection &amp;&amp; String(ctx.selection).trim()) {
+      /* 纯函数自洽：这里做防御性截断，不依赖调用方裁剪也绝不拼出超长 prompt——
+       * 因为 ch05 会把本函数源码当「活教材」直接引用。DOM 层已有的 600 字符截断保留不动，
+       * 双层保险无害；此处放宽到 800，覆盖直接调用（如自测/教学）传入超长 selection 的情况。 */
+      var SELECTION_MAX = 800;
+      var sel = String(ctx.selection).trim();
+      if (sel.length &gt; SELECTION_MAX) sel = sel.slice(0, SELECTION_MAX) + "…（片段过长已截断）";
+      lines.push("- 学员选中的正文片段：「" + sel + "」");
+    }
+    lines.push("学员的提问通常与以上上下文相关，请结合作答；上下文与提问冲突时以提问为准。");
+    return lines.join("\n");
+  }</code></pre>
+        </figure>
+        <p>这就是「往请求里塞什么上下文、为什么这么塞」的最小实例：塞「章节/小节」是为了让助教知道你正在学哪一段，不用你每次重新交代；塞「选中文本」是为了支持「就这段提问」的精准追问；而<code>SELECTION_MAX</code> 的截断上限，正是第 04 章「任何要进上下文的内容都得有上限」这条纪律的又一次应用——只不过助教这里做的是硬截断，不是本章的估算+压缩。助教的 <code>buildRequest</code> 函数还有一个有趣的呼应：它按平台组装请求头时，Anthropic 分支同样显式关闭了思考（<code>thinking: { type: "disabled" }</code>），这和 <code>kernel/llm.ts</code> 的做法遥相呼应——第 7 节的边栏会展开讲这件事和本章 token 估算的关系。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么本地估算，而不是等模型告诉我们</h3>
+        <p>一个自然的疑问：既然每次响应都会带回真实 <code>usage</code>，为什么不干脆用它来判断，还要费劲去估算？答案在时序上：<code>before_request</code> 钩子必须在<strong>发送请求之前</strong>做出「要不要压缩」的决定，而这一刻真实的 <code>usage</code> 还不存在——它是下一次响应才会带回来的信息。任何「发送前的预算判断」，天生就只能基于某种预测，不可能是精确值。</p>
+        <p>Claude Code 等成熟工具的做法是绑定官方分词器，对本模型做到近乎精确的计数；miniharness 选择了字符数估算 + 事后校准，这是零依赖与精确度之间的一次明确取舍（呼应 D3/D5 的教学定位）。好消息是，校准机制（2.3 节）让这个「猜测」不至于长期离谱——只要模型和端点保持稳定，系数会很快收敛到贴近真实的水平。</p>
+
+        <h3>3.2 接口设计：为什么把「阈值判断」和「压缩算法」拆成两层</h3>
+        <p><code>strategies.ts</code> 的头注释把这层拆分的动机写得很直接，原文照录：</p>
+        <figure class="code-block" data-lang="ts" data-add="17-20,33">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/strategies.ts（头注释 + 接口定义）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/context/strategies.ts —— 压缩策略：接口与默认实现（第 05 章新增）
+//
+// 这个文件是本章「压缩策略可替换」的落点：把「要不要压缩」（由 index.ts 判断阈值）
+// 和「具体怎么压缩」（本文件）拆成两层，换一种压缩算法只需要换 CompressionStrategy
+// 这一个函数，index.ts 里接 before_request 钩子的接线代码完全不用动。
+//
+// 默认策略用确定性的「滑动窗口 + 早期消息折叠」，而不是调用模型做真正的摘要——
+// 调用模型摘要本身要再发一次请求（占轮次、花钱、还要处理它自己的失败），对讲清楚
+// 「压缩是什么」这件事是不必要的复杂度。真正的摘要式压缩（Claude Code 的 /compact
+// 就是这么做的）作为练习留给你：把下面 createSlidingWindowStrategy 的返回值
+// 换成一次调用 LLMProvider 生成的摘要，CompressionStrategy 这个接口一个字都不用改
+// ——这正是「策略可替换」这个设计要证明的事。
+
+import type { ChatMessage } from "../../kernel/llm.js";
+
+/** 压缩策略的输入：当前完整对话历史 + 已估算出的 token 数（供策略判断压缩力度） */
+export interface CompressionInput {
+  messages: ChatMessage[];
+  estimatedTokens: number;
+}
+
+/**
+ * 压缩策略：接收当前对话历史，返回压缩后的新数组。
+ *
+ * 约定：
+ *   1. 纯函数——不修改入参数组、不依赖模块级状态，方便替换也方便单测；
+ *   2. 认为不需要压缩时（比如消息数太少，折叠了也省不了多少），原样返回入参里的
+ *      messages 引用（不要 return [...messages]，那样调用方无法用 === 判断「没变化」）。
+ *
+ * 语义与内核 before_request 钩子「返回新数组即替换持久状态」完全一致——本扩展只是
+ * 在 index.ts 判断达到 token 阈值时，才把 messages 交给策略处理。
+ */
+export type CompressionStrategy = (input: CompressionInput) =&gt; ChatMessage[];</code></pre>
+        </figure>
+        <p>这是本章设计的核心：<code>index.ts</code> 只知道「一个策略是一个函数，喂给它 <code>{ messages, estimatedTokens }</code>，它还给你一个新的 <code>messages</code>」，完全不关心函数内部怎么实现。这和第 01 章 <code>LLMProvider</code> 接口「Agent 只依赖接口、不关心背后是哪家模型」是同一种手艺——只不过这次「可替换」的对象从 Model 变成了 Harness 内部的一个算法模块。约定里那句「不要 <code>return [...messages]</code>」尤其值得停留：一个语义上「什么都没做」的策略，必须返回<strong>同一个数组引用</strong>，好让调用方用 <code>===</code> 判断「这一轮没有发生压缩」，而不是每次都新建一个内容相同但引用不同的数组——这是接口约定里容易被忽略、却决定了调用方逻辑是否可靠的一条细则（第 7 节坑 3 会展示忽略它的后果）。</p>
+
+        <h3>3.3 为什么默认策略不调用模型做摘要</h3>
+        <p>头注释里已经交代了理由，这里展开说清利弊。调用模型生成一段真正语义连贯的摘要，效果无疑更好——这正是 Claude Code <code>/compact</code> 的做法。但它的代价是实打实的：多发一次请求，意味着多一次网络延迟、多一次计费、多一条可能失败的路径（这次「摘要请求」本身如果超时或出错，该怎么办？），而这些复杂度对讲清楚「压缩是什么」这件教学任务而言是不必要的负担。默认的滑动窗口策略换了一种更朴素的思路：<strong>不追求语义压缩，只做确定性的取舍</strong>——保留最近几轮完整对话，把更早的历史折叠成一句如实报告「省略了几条消息、几次工具调用」的说明，并且明确告诉模型「如果需要被省略部分的细节，请重新提问或让我重新执行相关操作」。它不是在猜模型还需要什么，而是坦白承认「有些东西被扔了，需要就自己找补」。</p>
+        <p>这也正是留给你的练习方向（练习 5-2）：把 <code>createSlidingWindowStrategy</code> 换成一个会调用 <code>LLMProvider</code> 生成真实摘要的实现，<code>CompressionStrategy</code> 这个类型一个字都不用改——这正是 3.2 节「策略可替换」这个设计要证明的事。</p>
+
+        <h3>3.4 对照 Claude Code</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>miniharness v0.4</th><th>Claude Code</th><th>差距在哪</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>字符数估算 + 真实 usage 持续校准</td><td>绑定官方 tokenizer，近乎精确计数</td><td>我们零依赖但有系统性偏差；它精确但要绑定具体模型的分词实现</td></tr>
+              <tr><td>阈值判断与压缩算法拆两层接口；默认「滑动窗口 + 折叠摘要」，不调用模型</td><td>自动（或手动 <code>/compact</code>）在接近上限时调用模型生成真实语义摘要</td><td>我们的摘要只「如实报告丢了什么」；Claude Code 的摘要保留被压缩内容的语义</td></tr>
+              <tr><td><code>/context</code> 只读观测：估算系数、历史 token、阈值、压缩次数、最近一次 usage</td><td><code>/context</code>、<code>/cost</code> 等命令的更丰富形态</td><td>思路一致：把内部预算状态暴露给用户看；粒度与展示细节我们更简化</td></tr>
+              <tr><td>prompt cache：仅观测（DeepSeek 等自动缓存端点）</td><td>支持显式 <code>cache_control</code>（Anthropic），可精细控制哪些前缀参与缓存</td><td>见第 8 节延伸阅读，本课不实现，只讲原理</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3.5 没有免费午餐：压缩会打掉缓存命中率</h3>
+        <p>这是本章一个容易被忽略、却极其真实的工程权衡，来自一次真实的冒烟测试（完整记录见第 5 节）。压缩前，连续四次工具调用的缓存命中率稳定在 79%~91% 区间；压缩一发生，命中率立刻腰斩到约 21%，此后维持在低位：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>请求</th><th>命中率</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>请求 1~4（压缩前）</td><td>86% → 79% → 91% → 88%</td><td>依次回填 package.json / tsconfig.json / AGENT.md / README.md 的读取结果，前缀高度重复，历次都在缓存里，命中率稳定在高位</td></tr>
+              <tr><td>请求 5（压缩后）</td><td>21%（1024/4837）</td><td>第 1 次压缩触发（估算 5288→5031 token，消息数 9→7）：早期历史被替换成新摘要消息，端点原本缓存的旧前缀整体不再匹配</td></tr>
+              <tr><td>请求 6（压缩后）</td><td>21%（1024/4906）</td><td>第 2 次压缩触发（估算 5218→5016 token，消息数 9→7）：命中率维持低位——只要历史前缀还在变化，缓存就很难重新攒起来</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>原因并不神秘：主流端点的 prompt cache 靠<strong>前缀完全匹配</strong>工作——本次请求的开头必须和上次一字不差，才能命中之前缓存的那部分计算。压缩恰恰就是在改写 <code>messages</code> 数组的前缀（用一条新摘要替换掉一段原始历史），哪怕语义上「基本等价」，字节层面已经是另一段文本，端点自然找不到匹配，只能从头处理。这就是本章标题「上下文工程」里「工程」二字的分量：<strong>没有一种设置能同时把 token 预算和缓存命中率都占尽</strong>——阈值设得低，压缩更频繁，token 账单和溢出风险都更可控，但缓存频繁被打断、命中率长期偏低；阈值设得高，缓存能攒得住、命中率更好看，但历史涨得更大、溢出风险和单轮账单都更高。生产环境该怎么选，取决于你的任务形态：一次性长任务（比如本章示例的连续读文件）本就没什么「复用前缀」的价值，激进压缩几乎没有代价；而多轮往复、频繁重问的交互式场景，缓存命中率本身就是一大块成本节省，压缩阈值就该设得更宽松一些，尽量把「省 token」的紧迫性往后推。</p>
+
+        <h2 id="sec-source">4. 源码解析</h2>
+
+        <h3>4.1 本章 diff 一览</h3>
+        <p>相对第 04 章的 v0.3，本章快照的变化：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>文件</th><th>相对 v0.3（ch04）</th><th>内容</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>kernel/</code> 四文件（agent / extensions / llm / tools）</td><td><strong>零改动</strong>（逐字节一致）</td><td>冻结内核：本章依旧没有动内核任何一行</td></tr>
+              <tr><td><code>extensions/file-tools/index.ts</code></td><td><strong>零改动</strong></td><td>ch03 首个扩展包，原样沿用</td></tr>
+              <tr><td><code>extensions/memory/index.ts</code></td><td><strong>零改动</strong></td><td>ch04 项目记忆扩展，原样沿用</td></tr>
+              <tr><td><code>prompts.ts</code></td><td><strong>零改动</strong></td><td>ch04 system prompt 分节组装，原样沿用</td></tr>
+              <tr><td><code>extensions/context/tokenizer.ts</code></td><td><strong>新增</strong>（77 行）</td><td>token 估算（字符数 ÷ 系数）+ <code>TokenCalibrator</code> 真实 usage 校准</td></tr>
+              <tr><td><code>extensions/context/strategies.ts</code></td><td><strong>新增</strong>（113 行）</td><td><code>CompressionStrategy</code> 接口 + 默认「滑动窗口」压缩策略</td></tr>
+              <tr><td><code>extensions/context/index.ts</code></td><td><strong>新增</strong>（124 行）</td><td>接 <code>before_request</code> / <code>after_response</code> 钩子 + <code>/context</code> 命令</td></tr>
+              <tr><td><code>main.ts</code></td><td>修改（仅接线）</td><td>引入 context 扩展、排进 <code>loadExtensions</code> 数组，banner 升 v0.4</td></tr>
+              <tr><td><code>AGENT.md</code></td><td>修改（一处章节号 + 一处版本号引用）</td><td>「第04章」→「第05章」、v0.3 → v0.4，内容不变</td></tr>
+              <tr><td><code>package.json</code></td><td>修改（版本号与描述）</td><td><code>version</code> 升至 <code>0.4.0</code></td></tr>
+              <tr><td><code>tsconfig.json</code></td><td><strong>零改动</strong></td><td><code>extensions</code> 目录已在 <code>include</code> 里，三个新文件无需再补（对照第 04 章坑 3）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>冻结内核仍是那 821 行，零运行时依赖不变。本章新增代码合计约 314 行，全部长在内核之外——「内核冻结后新能力零内核改动」在第 04 章 memory 之后，第二次得到验证。</p>
+        <div class="callout callout-info">
+          <p class="callout-title">关于代码块里的绿色 + 行</p>
+          <p><code>tokenizer.ts</code>、<code>strategies.ts</code>、<code>index.ts</code> 整个都是新文件，这些代码块里的绿色 <code>+</code> 行标出的是每段最值得盯住的关键行，不是相对上一版的真实 diff；<code>main.ts</code> 的绿色 <code>+</code> 行才是相对 v0.3 的真实改动。标注为「冻结件」的引用块没有 <code>+</code> 行——它们一行都没变。</p>
+        </div>
+
+        <h3>4.2 冻结内核回顾：before_request 从「预留切点」到「真正生效」</h3>
+        <p>第 03 章设计 <code>before_request</code> 切点时留了一句预告：「第 05 章上下文压缩的落点」。本章是这句预告的兑现——先看它在 agent loop 里到底长在哪：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/agent.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 处理一条用户输入，驱动循环直到模型给出最终文本回答 */
+  async run(userInput: string): Promise&lt;string&gt; {
+    // 切点 session_start：给扩展一次机会向 system prompt 追加内容（第 04 章 AGENT.md 记忆的落点）
+    if (!this.started) {
+      this.system = await runSessionStart(this.system);
+      this.started = true;
+    }
+
+    this.messages.push({ role: "user", content: userInput });
+
+    for (let turn = 0; turn &lt; MAX_TURNS; turn++) {
+      // 切点 before_request：扩展可改写对话历史（第 05 章上下文压缩的落点）。
+      // 注意替换的是 this.messages 本身——压缩必须作用于持久状态，只改发送副本毫无意义
+      this.messages = await runBeforeRequest(this.messages);
+
+      const res = await this.provider.chat({
+        system: this.system,
+        messages: this.messages,
+        tools: this.availableTools(),
+      });
+
+      // 切点 after_response：纯观测（第 09 章 trace 的落点），不影响循环行为
+      await runAfterResponse(res);</code></pre>
+        </figure>
+        <p>注释里那句「注意替换的是 <code>this.messages</code> 本身」是本章能生效的关键：钩子的返回值不是发给模型看看就算了的临时副本，而是直接覆盖了 Agent 持久记住的历史——压缩一旦发生，就是真的「忘掉了」，不是只在这一次请求里假装忘记。<code>before_request</code> 的钩子签名与调度函数在 <code>extensions.ts</code> 里定义：</p>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  /** 每次请求模型前：返回新数组则**替换**对话历史。注意是替换持久状态而非发送副本——第 05 章上下文压缩的落点 */
+  before_request: (messages: ChatMessage[]) =&gt; ChatMessage[] | void | Promise&lt;ChatMessage[] | void&gt;;</code></pre>
+        </figure>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">kernel/extensions.ts（冻结件，本章零改动）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 依次执行 before_request 钩子；每个钩子拿到的是前一个钩子改写后的结果（链式）。
+ *  钩子异常上抛（见 HookHandlers 的语义说明） */
+export async function runBeforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[]&gt; {
+  let current = messages;
+  for (const h of hooks.before_request) {
+    current = (await h.fn(current)) ?? current;
+  }
+  return current;
+}</code></pre>
+        </figure>
+        <p>签名允许返回 <code>void</code>——「没话说」的钩子（比如本章 estimate 后发现未达阈值）什么都不用返回，<code>?? current</code> 保证历史原样传递。链式调用（<code>current</code> 被逐个钩子传递）意味着如果未来同时挂了多个 <code>before_request</code> 钩子，后一个看到的是前一个改写后的结果——本章只有 context 一个扩展用到这个切点，暂时体会不到链式的效果，留意即可。</p>
+
+        <h3>4.3 tokenizer.ts：估算——字符数怎么数</h3>
+        <p>完整实现与设计动机已在 2.2 节读过，这里补一句实现细节：<code>messageChars</code> 用 <code>reduce</code> 遍历内容块数组，按块类型分支计数，任何不认识的块类型（<code>reduce</code> 的默认分支）计为 0——这与内核 <code>llm.ts</code> 「未建模的块类型直接丢弃」的防御性一致：估算函数只统计它认识的三种块（<code>text</code> / <code>tool_result</code> / <code>tool_use</code>），这也是第 7 节 thinking 块边栏要回到的一个关键事实。</p>
+
+        <h3>4.4 校准的完整账本：为什么要把 cacheReadTokens 加回来</h3>
+        <p><code>TokenCalibrator</code> 的完整实现已在 2.3 节读过——它本身很纯粹，只关心调用方告诉它的两个数字：「估算字符数」和「这次实际消耗的 input token 数」，不关心第二个数字具体是怎么拼出来的。真正有讲究的是调用方怎么拼这第二个数字，也就是 <code>index.ts</code> 的 <code>afterResponse</code> 钩子该怎么调用 <code>calibrate()</code>。3.3 节引用过的 <code>llm.ts</code> 冻结注释早就交代了两家端点的口径差异——「DeepSeek 的 prompt_tokens 已包含命中部分，而 Anthropic 的 input_tokens 不含 cache_read_input_tokens（估算上下文总量时需相加）」。<code>afterResponse</code> 正是照着这句话写的：</p>
+        <figure class="code-block" data-lang="ts" data-add="5-9">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/index.ts（afterResponse 内）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  async function afterResponse(res: LLMResponse): Promise&lt;void&gt; {
+    // 个别兼容端点不返回 usage：静默跳过，估算系数保持上一次校准的值不变
+    if (!res.usage) return;
+    lastUsage = res.usage;
+    // kernel/llm.ts 的 TokenUsage 注释已言明：Anthropic 的 inputTokens 不含
+    // cacheReadTokens（DeepSeek 的则已包含），所以这里统一相加成「这段历史实际
+    // processed 的 token 总量」再喂给校准器——否则高缓存命中的 Anthropic 会话会把
+    // 估算系数带向「低估未来 token 数」，正好反了「宁可估多」的取舍方向
+    calibrator.calibrate(lastHistoryChars, res.usage.inputTokens + (res.usage.cacheReadTokens ?? 0));</code></pre>
+        </figure>
+        <p>道理讲清楚就是一句话：<code>calibrate()</code> 要的分母，是「这段历史整体对应多少 token」，而不是「这一轮账单上按全价计费的 token 有多少」。DeepSeek 的 <code>usage.inputTokens</code> 本来就已经是前者——它的口径把命中缓存的部分也计入了 <code>prompt_tokens</code>，直接传进去就是对的；但 Anthropic 的 <code>usage.inputTokens</code> 只统计「没有命中缓存、真正重新处理」的那一部分，命中缓存的部分被单独放进了 <code>cacheReadTokens</code>——这段历史模型确实完整「过了一遍」，只是其中一部分是从缓存里读出来的，仍然是这段历史真实占用的 token 体量，理应算进分母。两者相加，才对得上分子里 <code>estimateHistoryChars</code> 统计的那一整段历史的字符数。</p>
+        <p>如果漏加会怎样？分母会比真实值偏小，算出来的 <code>observed</code>（估算字符数 ÷ 分母）就会偏大，系数被向上带偏——意味着「以为每个 token 对应更多字符」，下一次「估算字符数 ÷ 系数」算出来的 token 数反而会偏小。这个方向恰好和 2.3 节说的「分母天然偏大、估算天然偏保守」相反：那里的偏大来自分母包含了 system/tools 的额外开销，是安全的方向；这里如果漏加 <code>cacheReadTokens</code>，则会把估算拉向「偏少」，正好与「宁可估多不要估少」的设计初衷背道而驰。所以这一行必须把两个字段加在一起，而不是只传 <code>inputTokens</code>——这不是锦上添花的严谨，而是校准这件事本身要成立的必要条件。</p>
+        <p>代入一组具体数字：假设某一轮真实消耗共 1000 token，其中 200 是命中缓存的 <code>cacheReadTokens</code>、800 是未命中的 <code>inputTokens</code>。正确做法是把两者相加，<code>calibrate()</code> 拿到的分母是完整的 1000。如果漏加这 200、只传 <code>inputTokens</code>，分母就变成 800——同样假设这一轮估算字符数是 3000，除以 1000 得到 <code>observed = 3.0</code>，而除以 800 得到的 <code>observed = 3.75</code> 明显更大；被这个偏大的 <code>observed</code> 拉高之后，系数变大，未来同等字符数换算出的 token 数反而更少（<code>3000 / 3.75 = 800</code>，而不是 <code>3000 / 3.0 = 1000</code>）——这正是不安全的低估方向。</p>
+
+        <h3>4.5 strategies.ts：接口与默认参数（头注释已在 3.2 节读过）</h3>
+        <p>3.2 节已经读过头注释、<code>CompressionInput</code> 与 <code>CompressionStrategy</code> 的定义，这里补上默认策略的可调参数：</p>
+        <figure class="code-block" data-lang="ts" data-add="3,5,8">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/strategies.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>export interface SlidingWindowOptions {
+  /** 无条件保留最近几轮完整的「assistant + user」交互（原文不折叠） */
+  keepRecentTurns: number;
+  /** 折叠进摘要里的「原始任务」文本最多保留几个字符，防止摘要本身无限变长 */
+  maxOriginalTaskChars: number;
+}
+
+const DEFAULT_OPTIONS: SlidingWindowOptions = { keepRecentTurns: 3, maxOriginalTaskChars: 200 };</code></pre>
+        </figure>
+        <p><code>keepRecentTurns: 3</code> 与 2.5 节图示的例子完全对应——保留最近 3 轮完整交互（6 条消息）；<code>maxOriginalTaskChars: 200</code> 则是给摘要里引用的「原始任务描述」设的上限，同样是「任何要进上下文的内容都得有上限」这条贯穿全课的纪律（第 04 章 <code>MAX_MEMORY_CHARS</code> 是它的姊妹条款）。</p>
+
+        <h3>4.6 strategies.ts：默认策略——不变量是怎么被保证的</h3>
+        <p>核心实现只有 26 行，但每一行都在服务同一个目标：不打破 user/assistant 严格交替：</p>
+        <figure class="code-block" data-lang="ts" data-add="16,21,24">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/strategies.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/**
+ * 默认压缩策略：滑动窗口 + 早期消息折叠成一条摘要。
+ *
+ * 关键约束——Anthropic Messages API 要求 messages 数组里 user / assistant 角色
+ * 严格交替，压缩后决不能破坏这一点。agent.ts 的循环保证了每次调用 before_request 时，
+ * messages 一定是奇数长度、以 user 开头、以 user 结尾（阅读 kernel/agent.ts 的
+ * run() 可以验证这个不变量）。于是压缩只能「整体替换掉最早的一段前缀」为**一条**
+ * user 消息，再拼上「最近 keepRecentTurns 轮」（assistant, user, assistant, user…
+ * 偶数条、以 assistant 开头）——一条 user 摘要接一段以 assistant 开头的尾巴，
+ * 交替关系仍然成立。
+ *
+ * 已知例外：模型空回复、或上一轮请求异常时，这个不变量不严格成立（对应
+ * agent.ts 里两条既有的边界路径），极端情况下压缩结果可能不满足严格交替——
+ * 教学阶段不做额外防御，留意即可。
+ */
+export function createSlidingWindowStrategy(options: Partial&lt;SlidingWindowOptions&gt; = {}): CompressionStrategy {
+  const opts = { ...DEFAULT_OPTIONS, ...options };
+
+  return ({ messages }) =&gt; {
+    const recentCount = opts.keepRecentTurns * 2;
+    const cutIndex = messages.length - recentCount;
+    // 前缀不足 3 条（不够一整轮「user → assistant → user」）时，折叠意义不大，
+    // 直接原样返回——同时这也挡住了 cutIndex 为负数时 slice 语义跑偏的风险
+    if (cutIndex &lt; 3) return messages;
+
+    const dropped = messages.slice(0, cutIndex);
+    const recent = messages.slice(cutIndex);
+    const toolResultCount = countToolResults(dropped);
+    const originalTask = truncateForSummary(extractText(dropped[0]), opts.maxOriginalTaskChars);
+
+    const summary: ChatMessage = {
+      role: "user",
+      content:
+        `[上下文压缩] 原始任务：${originalTask}\n` +
+        `已省略中间 ${dropped.length} 条历史消息（含 ${toolResultCount} 次工具调用结果），` +
+        "仅保留任务描述与最近的对话。如果接下来的回答需要被省略部分的细节，请重新提问或让我重新执行相关操作。",
+    };
+
+    return [summary, ...recent];
+  };
+}</code></pre>
+        </figure>
+        <p>逐行对照 2.5 节的图：<code>recentCount = keepRecentTurns * 2</code> 算出要保留的消息条数（3 轮 = 6 条）；<code>cutIndex</code> 是「早期历史」和「最近几轮」的分界线；<code>if (cutIndex &lt; 3) return messages;</code> 是护栏——历史不够长时折叠没有意义，直接原样返回（注意返回的是 <code>messages</code> 本身，满足 3.2 节「原样返回入参引用」的约定，第 7 节坑 2 会讲这条护栏最容易被误解的地方）。<code>dropped</code> / <code>recent</code> 精确对应图里的两个分组；摘要消息固定 <code>role: "user"</code>，内容里如实写出「原始任务」「省略了几条、几次工具调用」，并明确指引模型「需要细节就重新问」——不承诺、不假装，只如实报告。最后 <code>[summary, ...recent]</code> 拼出压缩后的新数组，长度永远是 <code>1 + recentCount</code>（本例 1+6=7，与图示和第 5 节实测吻合）。</p>
+        <p>头注释里「已知例外」点名的两条边界路径，具体是：其一，<code>run()</code> 循环里 <code>res.content.length === 0</code> 的提前 <code>return</code>——模型本轮空回复时，函数直接返回提示文案，不会补一条 <code>assistant</code> 消息，历史就此少了这一轮该有的另一半；其二，<code>run()</code> 内部（典型是 <code>this.provider.chat(...)</code> 这次网络请求）抛出未捕获异常时，<code>run()</code> 直接向上抛错退出，同样不会补上 <code>assistant</code> 回复——这条路径由 <code>main.ts</code> 的 <code>catch</code> 块注释交代了后果：本轮 <code>user</code> 消息已经推入历史，下一次提问会让历史里出现连续两条 <code>user</code> 消息。两条路径的共同点是「有 user 没 assistant」，一旦真被 <code>createSlidingWindowStrategy</code> 撞上，交替关系就可能被打破——教学阶段接受这个小概率瑕疵，不做额外防御。</p>
+
+        <h3>4.7 strategies.ts：三个辅助函数</h3>
+        <figure class="code-block" data-lang="ts">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/strategies.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>/** 统计一组消息里 tool_result 块的数量：如实告诉模型「折叠掉了几次工具调用」，
+ *  而不是含糊地只说「省略了几条消息」 */
+function countToolResults(messages: ChatMessage[]): number {
+  let count = 0;
+  for (const m of messages) {
+    if (Array.isArray(m.content)) count += m.content.filter((b) =&gt; b.type === "tool_result").length;
+  }
+  return count;
+}
+
+/** 取一条消息「看得见的文本」：字符串内容直接返回；内容块数组则拼接文本/工具结果，
+ *  工具调用只留一个占位提示（入参本身不是给人读的摘要素材） */
+function extractText(message: ChatMessage): string {
+  if (typeof message.content === "string") return message.content;
+  return message.content
+    .map((b) =&gt; {
+      if (b.type === "text") return b.text;
+      if (b.type === "tool_result") return b.content;
+      if (b.type === "tool_use") return `[调用了工具 ${b.name}]`;
+      return "";
+    })
+    .join("\n");
+}
+
+function truncateForSummary(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  return trimmed.length &gt; maxChars ? `${trimmed.slice(0, maxChars)}...` : trimmed;
+}</code></pre>
+        </figure>
+        <p>三个函数各司其职：<code>countToolResults</code> 只为摘要文案提供一个「诚实的数字」；<code>extractText</code> 从 <code>dropped[0]</code>（最早的那条 <code>user</code> 消息，即本轮任务的起点）里取出可读文本用于摘要里的「原始任务」；<code>truncateForSummary</code> 则是 4.5 节 <code>maxOriginalTaskChars</code> 的执行者——保头弃尾截断，与第 04 章 <code>memory</code> 扩展截断长记忆的思路完全一致。</p>
+
+        <h3>4.8 index.ts：配置与状态 + before_request 钩子</h3>
+        <p>先点名一处容易被忽略的写法升级：第 04 章的 <code>memory</code> 扩展是直接导出一个写死的 <code>Extension</code> 常量（<code>const memory: Extension = { name: "memory", register(api) {...} }; export default memory;</code>），没有任何可配置项；本章的 <code>context</code> 换成了导出一个<strong>工厂函数</strong> <code>createContextExtension(options)</code>，<code>main.ts</code> 用的是它「不传参数」的默认导出（<code>export default createContextExtension();</code>）。这不是随手换了个写法，而是有意的模式升级：<code>memory</code> 没有任何运行期可调参数，一个常量就够了；<code>context</code> 天生带着「压缩阈值」「压缩策略」两个学员可能想自定义的旋钮（3.5 节练习 5-2 换真实摘要策略、正文反复出现的 <code>tokenThreshold</code> 调参），工厂函数把「造一个实例」和「实例的配置」分开，才谈得上 <code>createContextExtension({ strategy, tokenThreshold })</code> 这种自定义组装。以后一个扩展该用哪种写法，看它有没有配置项即可判断。</p>
+        <figure class="code-block" data-lang="ts" data-add="43,60,63">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/context/index.ts —— 上下文工程扩展：token 估算、自动压缩、缓存命中观测（第 05 章新增）
+//
+// 内核冻结后第二个纯扩展能力（继 ch04 memory 之后），同样零内核改动。这个扩展做三件事：
+//   1. 每次请求前估算对话历史的 token 数（tokenizer.ts），并用真实 usage 持续校准；
+//   2. 估算值达到阈值时，交给可替换的 CompressionStrategy（strategies.ts）压缩历史，
+//      挂在 before_request 钩子上——这正是 extensions.ts 为它预留的落点；
+//   3. 每次响应后（after_response 钩子）观测 usage.cacheReadTokens，把「自动缓存命中」
+//      这件事从抽象概念变成终端上一行看得见的数字。
+//
+// prompt caching 的教学口径（D20 决策⑥）：本扩展只**观测**缓存命中，不实现缓存本身——
+// DeepSeek 等 OpenAI 兼容端点的 prompt cache 是端点自动生效的（重复的 system/前缀
+// 命中即打折计费，学员这边不用做任何事）；Anthropic 的显式 cache_control 需要把
+// ChatRequest.system 从 string 改成带缓存标记的结构，会破坏内核 llm.ts 的极简接口，
+// 所以只讲原理、作延伸阅读，不在 miniharness 里实现。
+
+import type { ChatMessage, LLMResponse } from "../../kernel/llm.js";
+import type { Extension } from "../../kernel/extensions.js";
+import { DEFAULT_CHARS_PER_TOKEN, estimateHistoryChars, estimateHistoryTokens, TokenCalibrator } from "./tokenizer.js";
+import { createSlidingWindowStrategy } from "./strategies.js";
+import type { CompressionStrategy } from "./strategies.js";
+
+export type { CompressionInput, CompressionStrategy } from "./strategies.js";
+export { createSlidingWindowStrategy } from "./strategies.js";
+
+/** 触发压缩的估算 token 阈值。真实生产场景应该设成模型上下文窗口的 70%~85%
+ *  （比如 200K 窗口设到 150K 左右，留出安全余量给下一轮回复和工具结果）；本课程
+ *  快照把默认阈值设得很低（几千 token 量级），是为了让你在几轮工具调用内就能亲眼
+ *  看到压缩触发，而不必真的堆出一个几十万 token 的会话。可用环境变量
+ *  CONTEXT_TOKEN_THRESHOLD 覆盖，方便你自己调参数做实验 */
+const DEFAULT_TOKEN_THRESHOLD = 6_000;
+
+export interface ContextExtensionOptions {
+  /** 触发压缩的估算 token 阈值，默认 DEFAULT_TOKEN_THRESHOLD（或环境变量覆盖） */
+  tokenThreshold?: number;
+  /** 压缩策略，默认滑动窗口策略（见 strategies.ts）。换成别的实现即可体验「策略可替换」 */
+  strategy?: CompressionStrategy;
+}
+
+/** 工厂函数：需要自定义阈值或策略时调用它自己组装，而不是用下面的默认导出。
+ *  main.ts 用的正是「不传参数」的默认导出——这是本扩展最常见的用法 */
+export function createContextExtension(options: ContextExtensionOptions = {}): Extension {
+  const envThreshold = Number(process.env.CONTEXT_TOKEN_THRESHOLD);
+  const threshold = options.tokenThreshold ?? (Number.isFinite(envThreshold) &amp;&amp; envThreshold &gt; 0 ? envThreshold : DEFAULT_TOKEN_THRESHOLD);
+  const strategy = options.strategy ?? createSlidingWindowStrategy();
+  const calibrator = new TokenCalibrator();
+
+  // 模块闭包状态：在 before_request → after_response 这一对钩子之间传递「这一轮发了
+  // 多少估算字符」，供拿到真实 usage 后校准系数；同时给 /context 命令提供可读快照。
+  // 简化取舍：状态是模块级闭包变量而非按会话隔离——教学场景里一个进程只服务一个
+  // REPL 会话，足够用；真正的多会话服务端要把这些状态挂在每个会话对象上
+  let lastEstimatedTokens = 0;
+  let lastHistoryChars = 0;
+  let compressionCount = 0;
+  let lastUsage: LLMResponse["usage"];
+
+  async function beforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[] | void&gt; {
+    lastHistoryChars = estimateHistoryChars(messages);
+    const estimatedTokens = estimateHistoryTokens(messages, calibrator.current());
+    lastEstimatedTokens = estimatedTokens;
+    if (estimatedTokens &lt; threshold) return; // 未达阈值：不返回值，内核保持历史原样
+
+    const compressed = strategy({ messages, estimatedTokens });
+    if (compressed === messages) return; // 策略自己判断「压缩了也没意义」，同样保持原样
+
+    compressionCount += 1;
+    const newTokens = estimateHistoryTokens(compressed, calibrator.current());
+    lastEstimatedTokens = newTokens;
+    console.log(
+      `\x1b[90m  ⊙ 上下文压缩触发（第 ${compressionCount} 次）：估算 ${estimatedTokens} → ${newTokens} token，` +
+        `消息数 ${messages.length} → ${compressed.length}\x1b[0m`,
+    );
+    return compressed;
+  }</code></pre>
+        </figure>
+        <p>几处设计点：闭包状态（<code>lastEstimatedTokens</code> 等四个变量）在 <code>before_request</code> 与 <code>after_response</code> 之间架起一座桥——校准需要「这一轮发了多少估算字符」，而这个数字只有 <code>beforeRequest</code> 算过，<code>afterResponse</code> 收到真实 usage 时要用得上，模块级变量是教学场景下最简单的传递方式（多会话服务端要把它们挂到每个会话对象上，注释里写明了这层简化）。<code>beforeRequest</code> 本身的骨架正是 2.4 节图里的判断分支：估算、比较阈值、未达阈值提前 <code>return</code>（不返回值）、达到阈值交给 <code>strategy</code>、策略认为不必压缩时（<code>compressed === messages</code>）同样提前返回——两条「什么都不做」的路径都靠「不返回值」表达，这与 4.2 节 <code>runBeforeRequest</code> 的 <code>?? current</code> 严丝合缝。真正触发压缩时才打印那行 <code>⊙</code> 提示、递增计数器、用压缩后的新历史重新估算一次（<code>newTokens</code>）——这个「压缩后重新估算」的动作让 <code>/context</code> 命令始终展示的是「最新真实状态」，而不是压缩前的过期数字。</p>
+
+        <h3>4.9 index.ts：观测缓存命中 + /context 命令 + 扩展入口</h3>
+        <p><code>afterResponse</code> 校准的那部分已在 4.4 节读过，这里接着看它的另一半——观测缓存命中，以及 <code>showContext</code> 命令和扩展入口：</p>
+        <figure class="code-block" data-lang="ts" data-add="1,5,33-35">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/index.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>    calibrator.calibrate(lastHistoryChars, res.usage.inputTokens + (res.usage.cacheReadTokens ?? 0));
+
+    // prompt caching 实测：cacheReadTokens 是本轮命中缓存、按打折价（甚至免费）
+    // 计费的 input token 数。它完全是端点自动发生的——没有任何显式配置，纯观测
+    if (res.usage.cacheReadTokens !== undefined &amp;&amp; res.usage.cacheReadTokens &gt; 0 &amp;&amp; res.usage.inputTokens &gt; 0) {
+      const pct = Math.round((res.usage.cacheReadTokens / res.usage.inputTokens) * 100);
+      console.log(
+        `\x1b[90m  ⧉ prompt cache 命中 ${res.usage.cacheReadTokens}/${res.usage.inputTokens} input token（约 ${pct}%），这部分按打折价计费\x1b[0m`,
+      );
+    }
+  }
+
+  /** /context 命令：查看当前的估算系数、压缩触发情况与最近一次真实 usage */
+  function showContext(): string {
+    const lines = [
+      `估算系数：每 token ≈ ${calibrator.current().toFixed(2)} 字符（初始值 ${DEFAULT_CHARS_PER_TOKEN}，随每次真实 usage 持续校准）`,
+      `最近一次估算的对话历史 token 数：约 ${lastEstimatedTokens}`,
+      `压缩阈值：${threshold} token（可用环境变量 CONTEXT_TOKEN_THRESHOLD 调整）`,
+      `已触发压缩次数：${compressionCount}`,
+    ];
+    if (lastUsage) {
+      const cache = lastUsage.cacheReadTokens !== undefined ? `，cacheRead=${lastUsage.cacheReadTokens}` : "";
+      lines.push(`最近一次真实 usage：input=${lastUsage.inputTokens} output=${lastUsage.outputTokens}${cache}`);
+    } else {
+      lines.push("尚未收到任何真实 usage（当前端点可能不返回 usage 字段，或还没发起过请求）");
+    }
+    return lines.join("\n");
+  }
+
+  return {
+    name: "context",
+    register(api) {
+      api.registerHook("before_request", beforeRequest);
+      api.registerHook("after_response", afterResponse);
+      api.registerCommand("context", showContext, "查看 token 估算、压缩触发情况与最近一次真实 usage（含 prompt cache 命中）");
+    },
+  };
+}
+
+/** 默认实例：main.ts 直接用这个即可，与 file-tools / memory 两个扩展的默认导出用法一致。
+ *  想换压缩策略或阈值？改用 createContextExtension({ strategy, tokenThreshold }) 自己组装 */
+export default createContextExtension();</code></pre>
+        </figure>
+        <p><code>afterResponse</code> 是本章唯一使用 <code>after_response</code> 切点的地方——它做两件事：无条件校准（<code>calibrator.calibrate(...)</code>，2.3 节讲过原理，4.4 节补了一个口径细节）；有条件地打印缓存命中提示，三个条件（<code>cacheReadTokens</code> 存在、大于 0、<code>inputTokens</code> 大于 0）确保只在「确实发生了缓存命中」时才打扰用户，多数不支持缓存或本轮完全没命中的端点，终端上安安静静，不会打印一行「0% 命中」的噪音。<code>showContext</code> 是 <code>/context</code> 命令的实现，四行固定信息之外，最近一次真实 usage 是可选的第五行——三种状态（从未请求过 / 有 usage / 端点不返回 usage）都给出诚实的文案，这与第 04 章 <code>/memory</code> 「三态如实回答」的写法同出一辙。最后的扩展入口同时用了 <code>registerHook</code>（两次）与 <code>registerCommand</code>——这是第 04 章 <code>memory</code> 之后，第二次演示「一个扩展组合使用多个注册口」。</p>
+
+        <h3>4.10 main.ts：接线（只有三处改动）</h3>
+        <p>入口的改动一如既往地小。第一处，多一行 import：</p>
+        <figure class="code-block" data-lang="ts" data-add="4-5,14">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// main.ts —— REPL 入口：加载扩展，把 Agent 接到终端上
+//
+// 入口仍然刻意保持「薄」：加载扩展 → 读一行输入 →（/ 开头交给命令表，其余交给 Agent）
+// → 打印结果。对话与工具的全部逻辑在 kernel/ 里、行为调教在 prompts.ts 里，入口只做接线。
+// 本章新增的 context 扩展同样只是「加进数组」——这正是内核冻结后所有能力的共同长相。
+
+import * as readline from "node:readline/promises";
+import { Agent } from "./kernel/agent.js";
+import { listCommands, loadExtensions, registerCommand, runCommand } from "./kernel/extensions.js";
+import { createProvider } from "./kernel/llm.js";
+import { toolDefs } from "./kernel/tools.js";
+import fileTools from "./extensions/file-tools/index.js";
+import memory from "./extensions/memory/index.js";
+import context from "./extensions/context/index.js";
+import { buildSystemPrompt } from "./prompts.js";</code></pre>
+        </figure>
+        <p>第二处，把 <code>context</code> 排进扩展清单：</p>
+        <figure class="code-block" data-lang="ts" data-add="2,3,8">
+          <figcaption class="code-head">
+            <span class="code-file">main.ts</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>  // 想给 miniharness 添能力？写一个扩展、加进这个数组，内核一行不用动。
+  // 本章的 context 是第三个照此长出来的能力（token 估算 + 自动压缩 + 缓存命中观测），
+  // 后续章节的 permissions / subagent / mcp / trace… 会继续排进这份清单。
+  // 注册失败（扩展初始化出错、工具/命令重名…）是启动期配置错误：启动即失败，
+  // 但只打印 message、不甩堆栈吓人——与下面缺 API key 的处理同一姿势
+  let loaded: string[];
+  try {
+    loaded = await loadExtensions([fileTools, memory, context]);</code></pre>
+        </figure>
+        <p>第三处是 banner 的版本号与文案（<code>miniharness v0.4 —— 上下文工程（模型：${modelDesc}）</code>），与 <code>package.json</code>、<code>AGENT.md</code> 里的版本号引用一样，是跟随版本号走的文档性改动，不影响功能。<code>tsconfig.json</code> 这次不需要动——三个新文件全部长在已被 <code>include</code> 覆盖的 <code>extensions</code> 目录下，不像第 04 章的 <code>prompts.ts</code> 那样是个根级散文件（那次坑见第 04 章第 7 节坑 3）。</p>
+
+        <h2 id="sec-run">5. 完整代码与运行演示</h2>
+
+        <h3>5.1 extensions/context/index.ts 完整代码</h3>
+        <p><code>tokenizer.ts</code> 与 <code>strategies.ts</code> 已在第 4 节分段完整呈现，不再重复；这里给出把三者接在一起的 <code>index.ts</code> 全文（124 行，默认展示前 30 行，点击展开）：</p>
+        <figure class="code-block" data-lang="ts" data-collapse="30">
+          <figcaption class="code-head">
+            <span class="code-file">extensions/context/index.ts（完整文件）</span>
+            <span class="code-lang">ts</span>
+          </figcaption>
+          <pre><code>// extensions/context/index.ts —— 上下文工程扩展：token 估算、自动压缩、缓存命中观测（第 05 章新增）
+//
+// 内核冻结后第二个纯扩展能力（继 ch04 memory 之后），同样零内核改动。这个扩展做三件事：
+//   1. 每次请求前估算对话历史的 token 数（tokenizer.ts），并用真实 usage 持续校准；
+//   2. 估算值达到阈值时，交给可替换的 CompressionStrategy（strategies.ts）压缩历史，
+//      挂在 before_request 钩子上——这正是 extensions.ts 为它预留的落点；
+//   3. 每次响应后（after_response 钩子）观测 usage.cacheReadTokens，把「自动缓存命中」
+//      这件事从抽象概念变成终端上一行看得见的数字。
+//
+// prompt caching 的教学口径（D20 决策⑥）：本扩展只**观测**缓存命中，不实现缓存本身——
+// DeepSeek 等 OpenAI 兼容端点的 prompt cache 是端点自动生效的（重复的 system/前缀
+// 命中即打折计费，学员这边不用做任何事）；Anthropic 的显式 cache_control 需要把
+// ChatRequest.system 从 string 改成带缓存标记的结构，会破坏内核 llm.ts 的极简接口，
+// 所以只讲原理、作延伸阅读，不在 miniharness 里实现。
+
+import type { ChatMessage, LLMResponse } from "../../kernel/llm.js";
+import type { Extension } from "../../kernel/extensions.js";
+import { DEFAULT_CHARS_PER_TOKEN, estimateHistoryChars, estimateHistoryTokens, TokenCalibrator } from "./tokenizer.js";
+import { createSlidingWindowStrategy } from "./strategies.js";
+import type { CompressionStrategy } from "./strategies.js";
+
+export type { CompressionInput, CompressionStrategy } from "./strategies.js";
+export { createSlidingWindowStrategy } from "./strategies.js";
+
+/** 触发压缩的估算 token 阈值。真实生产场景应该设成模型上下文窗口的 70%~85%
+ *  （比如 200K 窗口设到 150K 左右，留出安全余量给下一轮回复和工具结果）；本课程
+ *  快照把默认阈值设得很低（几千 token 量级），是为了让你在几轮工具调用内就能亲眼
+ *  看到压缩触发，而不必真的堆出一个几十万 token 的会话。可用环境变量
+ *  CONTEXT_TOKEN_THRESHOLD 覆盖，方便你自己调参数做实验 */
+const DEFAULT_TOKEN_THRESHOLD = 6_000;
+
+export interface ContextExtensionOptions {
+  /** 触发压缩的估算 token 阈值，默认 DEFAULT_TOKEN_THRESHOLD（或环境变量覆盖） */
+  tokenThreshold?: number;
+  /** 压缩策略，默认滑动窗口策略（见 strategies.ts）。换成别的实现即可体验「策略可替换」 */
+  strategy?: CompressionStrategy;
+}
+
+/** 工厂函数：需要自定义阈值或策略时调用它自己组装，而不是用下面的默认导出。
+ *  main.ts 用的正是「不传参数」的默认导出——这是本扩展最常见的用法 */
+export function createContextExtension(options: ContextExtensionOptions = {}): Extension {
+  const envThreshold = Number(process.env.CONTEXT_TOKEN_THRESHOLD);
+  const threshold = options.tokenThreshold ?? (Number.isFinite(envThreshold) &amp;&amp; envThreshold &gt; 0 ? envThreshold : DEFAULT_TOKEN_THRESHOLD);
+  const strategy = options.strategy ?? createSlidingWindowStrategy();
+  const calibrator = new TokenCalibrator();
+
+  // 模块闭包状态：在 before_request → after_response 这一对钩子之间传递「这一轮发了
+  // 多少估算字符」，供拿到真实 usage 后校准系数；同时给 /context 命令提供可读快照。
+  // 简化取舍：状态是模块级闭包变量而非按会话隔离——教学场景里一个进程只服务一个
+  // REPL 会话，足够用；真正的多会话服务端要把这些状态挂在每个会话对象上
+  let lastEstimatedTokens = 0;
+  let lastHistoryChars = 0;
+  let compressionCount = 0;
+  let lastUsage: LLMResponse["usage"];
+
+  async function beforeRequest(messages: ChatMessage[]): Promise&lt;ChatMessage[] | void&gt; {
+    lastHistoryChars = estimateHistoryChars(messages);
+    const estimatedTokens = estimateHistoryTokens(messages, calibrator.current());
+    lastEstimatedTokens = estimatedTokens;
+    if (estimatedTokens &lt; threshold) return; // 未达阈值：不返回值，内核保持历史原样
+
+    const compressed = strategy({ messages, estimatedTokens });
+    if (compressed === messages) return; // 策略自己判断「压缩了也没意义」，同样保持原样
+
+    compressionCount += 1;
+    const newTokens = estimateHistoryTokens(compressed, calibrator.current());
+    lastEstimatedTokens = newTokens;
+    console.log(
+      `\x1b[90m  ⊙ 上下文压缩触发（第 ${compressionCount} 次）：估算 ${estimatedTokens} → ${newTokens} token，` +
+        `消息数 ${messages.length} → ${compressed.length}\x1b[0m`,
+    );
+    return compressed;
+  }
+
+  async function afterResponse(res: LLMResponse): Promise&lt;void&gt; {
+    // 个别兼容端点不返回 usage：静默跳过，估算系数保持上一次校准的值不变
+    if (!res.usage) return;
+    lastUsage = res.usage;
+    // kernel/llm.ts 的 TokenUsage 注释已言明：Anthropic 的 inputTokens 不含
+    // cacheReadTokens（DeepSeek 的则已包含），所以这里统一相加成「这段历史实际
+    // processed 的 token 总量」再喂给校准器——否则高缓存命中的 Anthropic 会话会把
+    // 估算系数带向「低估未来 token 数」，正好反了「宁可估多」的取舍方向
+    calibrator.calibrate(lastHistoryChars, res.usage.inputTokens + (res.usage.cacheReadTokens ?? 0));
+
+    // prompt caching 实测：cacheReadTokens 是本轮命中缓存、按打折价（甚至免费）
+    // 计费的 input token 数。它完全是端点自动发生的——没有任何显式配置，纯观测
+    if (res.usage.cacheReadTokens !== undefined &amp;&amp; res.usage.cacheReadTokens &gt; 0 &amp;&amp; res.usage.inputTokens &gt; 0) {
+      const pct = Math.round((res.usage.cacheReadTokens / res.usage.inputTokens) * 100);
+      console.log(
+        `\x1b[90m  ⧉ prompt cache 命中 ${res.usage.cacheReadTokens}/${res.usage.inputTokens} input token（约 ${pct}%），这部分按打折价计费\x1b[0m`,
+      );
+    }
+  }
+
+  /** /context 命令：查看当前的估算系数、压缩触发情况与最近一次真实 usage */
+  function showContext(): string {
+    const lines = [
+      `估算系数：每 token ≈ ${calibrator.current().toFixed(2)} 字符（初始值 ${DEFAULT_CHARS_PER_TOKEN}，随每次真实 usage 持续校准）`,
+      `最近一次估算的对话历史 token 数：约 ${lastEstimatedTokens}`,
+      `压缩阈值：${threshold} token（可用环境变量 CONTEXT_TOKEN_THRESHOLD 调整）`,
+      `已触发压缩次数：${compressionCount}`,
+    ];
+    if (lastUsage) {
+      const cache = lastUsage.cacheReadTokens !== undefined ? `，cacheRead=${lastUsage.cacheReadTokens}` : "";
+      lines.push(`最近一次真实 usage：input=${lastUsage.inputTokens} output=${lastUsage.outputTokens}${cache}`);
+    } else {
+      lines.push("尚未收到任何真实 usage（当前端点可能不返回 usage 字段，或还没发起过请求）");
+    }
+    return lines.join("\n");
+  }
+
+  return {
+    name: "context",
+    register(api) {
+      api.registerHook("before_request", beforeRequest);
+      api.registerHook("after_response", afterResponse);
+      api.registerCommand("context", showContext, "查看 token 估算、压缩触发情况与最近一次真实 usage（含 prompt cache 命中）");
+    },
+  };
+}
+
+/** 默认实例：main.ts 直接用这个即可，与 file-tools / memory 两个扩展的默认导出用法一致。
+ *  想换压缩策略或阈值？改用 createContextExtension({ strategy, tokenThreshold }) 自己组装 */
+export default createContextExtension();</code></pre>
+        </figure>
+
+        <h3>5.2 运行步骤</h3>
+        <p>运行方式与前几章完全相同：进入快照目录 <code>code/ch05-v0.4/</code>，<code>npm install</code> → 配置 <code>LLM_</code> 四件套环境变量 → <code>npm start</code>。模型接入的两种方式（Anthropic 官方 / OpenAI 兼容端点）与第 02 章 5.2 节一字不差，速查表见快照 <code>README.md</code>。</p>
+        <p>本章的默认压缩阈值 <code>DEFAULT_TOKEN_THRESHOLD = 6_000</code> 是为课堂演示特意调低的示例值（生产场景请设为模型上下文窗口的 70%~85%），但即便如此，正常问答通常也要好几轮工具调用才会撞到它。想在几分钟内亲眼看到压缩触发，可以用环境变量把阈值临时调得更低：</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">终端</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>export CONTEXT_TOKEN_THRESHOLD=80
+npm start</code></pre>
+        </figure>
+        <p>PowerShell 用户对应写法是 <code>$env:CONTEXT_TOKEN_THRESHOLD = "80"</code>。5.3 节的运行记录正是用这个临时阈值采集的。</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">运行本章代码前，先读安全提示</p>
+          <p>本章尚无权限确认层（第 06 章的主题），而快照里已有<strong>三个能改动你机器的工具</strong>：<code>run_command</code> 会在你的真实机器上执行模型给出的任意命令；<code>edit_file</code> / <code>write_file</code> 会直接修改、覆盖真实磁盘上的文件。请只在你信任的、且有版本管理（如 git）可回滚的目录里运行本程序，不要让它处理来路不明的文件内容，也不要在生产机器上使用。</p>
+        </div>
+        <div class="callout callout-tip">
+          <p class="callout-title">预期 API 费用</p>
+          <p>一次典型问答会触发 2~5 轮模型调用，每轮请求都携带全部历史，消耗数千到上万 token。量级参考：用 <code>claude-sonnet-5</code>（$3/百万输入 token、$15/百万输出 token）单次问答约 0.01~0.05 美元；用 DeepSeek 等低价模型明显更便宜（视缓存命中情况，具体倍数以各家官网定价页为准）。本章的自动压缩不会降低单轮请求的计费方式，但能防止长任务的 token 消耗随轮数无限堆高；prompt cache 命中的部分按打折价计费，是几乎「免费」的省钱手段。学习本章把玩半小时，花费通常在几元人民币以内。</p>
+        </div>
+
+        <h3>5.3 运行演示</h3>
+        <p>以下运行记录基本逐字引自快照 <code>code/ch05-v0.4/README.md</code> 收录的一次真实运行（DeepSeek 兼容端点），采集时按 5.2 节的方法把阈值临时调低为 <code>80</code>，以便在几轮内就能看到压缩触发；模型的措辞与工具调用顺序每次都会不同。原始记录到任务完成后就直接 <code>exit</code> 了，但本章目标与验收清单都要求你能用 <code>/context</code> 验证状态，这里在退出前补了一次 <code>/context</code> 调用：压缩次数、阈值、最近一次估算 token 数、真实 usage 的 <code>input</code>/<code>cacheRead</code> 部分，都是同一次运行里已经出现过的真实数字（对照上面的 <code>⊙</code> / <code>⧉</code> 提示行）；估算系数与 <code>output</code> token 数原始记录未采集到，这两个值是按已知数据逻辑自洽地补的示例（<code>3.12</code> 字符/token、<code>187</code> output token），<strong>不是逐字终端截屏</strong>，仅供你核对 <code>/context</code> 输出的格式与量级：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — CONTEXT_TOKEN_THRESHOLD=80 npm start（miniharness v0.4）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">CONTEXT_TOKEN_THRESHOLD=80 npm start</span>
+
+miniharness v0.4 —— 上下文工程（模型：openai / deepseek-chat）
+已加载扩展：file-tools、memory、context。输入你的问题，/help 查看工具与命令，exit / quit 退出。
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">依次读取 package.json、tsconfig.json、AGENT.md、README.md 这四个文件的内容，
+每读一个都简单说一句它是干什么的，最后再列出当前目录下所有文件</span>
+<span class="t-dim">  ✦ 已加载项目记忆 AGENT.md（396 字符），/memory 可查看</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1024/1189 input token（约 86%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ read_file {"path":"package.json"}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1152/1460 input token（约 79%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ read_file {"path":"tsconfig.json"}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1536/1692 input token（约 91%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ read_file {"path":"AGENT.md"}</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1792/2040 input token（约 88%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ read_file {"path":"README.md"}</span>
+<span class="t-dim">  ⊙ 上下文压缩触发（第 1 次）：估算 5288 → 5031 token，消息数 9 → 7</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1024/4837 input token（约 21%），这部分按打折价计费</span>
+<span class="t-dim">  ⚙ list_files {"path":"."}</span>
+<span class="t-dim">  ⊙ 上下文压缩触发（第 2 次）：估算 5218 → 5016 token，消息数 9 → 7</span>
+<span class="t-dim">  ⧉ prompt cache 命中 1024/4906 input token（约 21%），这部分按打折价计费</span>
+
+以上四个文件已读完，当前目录文件清单如下：
+（……回答正文从略，模型正确总结了四个文件的用途并列出了目录……）
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">/context</span>
+
+估算系数：每 token ≈ 3.12 字符（初始值 3，随每次真实 usage 持续校准）
+最近一次估算的对话历史 token 数：约 5016
+压缩阈值：80 token（可用环境变量 CONTEXT_TOKEN_THRESHOLD 调整）
+已触发压缩次数：2
+最近一次真实 usage：input=4906 output=187，cacheRead=1024
+
+<span class="t-prompt">你 &gt;</span> <span class="t-cmd">exit</span></pre>
+        </div>
+        <p>这份记录正是 3.5 节表格的数据来源，两处细节值得对照着再看一遍：其一，压缩确实在长任务中途触发了两次（消息数从 9 条压到 7 条），而模型仍然正确完成了任务——这正是「保留最近几轮 + 折叠更早历史」要达到的效果：忘掉细节，不忘当前任务；其二，压缩发生后<strong>缓存命中率明显下降</strong>（从 79%~91% 掉到 21%）——因为压缩改写了对话历史前缀，端点原本缓存的那份前缀不再匹配。判断你自己是否跑通的标准不是「输出一模一样」，而是：<code>⊙</code> 与 <code>⧉</code> 两类提示行都出现过，<code>/context</code> 能给出与终端提示一致的状态。</p>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>三道递进：第一道用真实计算亲手验证「校准」的收敛过程，第二道把默认策略换成真正调用模型的摘要（3.3 节预告的方向），第三道复现「压缩打掉缓存」并据此给出你自己的阈值建议。</p>
+
+        <details class="exercise">
+          <summary>练习 5-1：亲手算一遍「估算 → 校准」，再用 /context 验证</summary>
+          <div class="exercise-body">
+            <p>先不跑代码，用 <code>tokenizer.ts</code> 的真实公式手算一遍：假设某一轮 <code>estimateHistoryChars(messages)</code> 算出的历史字符数是 3000，模型响应的真实 <code>usage.inputTokens</code> 是 850，<code>smoothing</code> 取默认值 0.3，初始系数是 <code>DEFAULT_CHARS_PER_TOKEN = 3</code>。请计算：这次 <code>calibrate()</code> 调用之后，<code>charsPerToken</code> 会变成多少？然后启动快照（不用改阈值），随便问几个会触发工具调用的问题，每次响应后执行 <code>/context</code>，观察真实系数是怎么变化的，和你手算的第一步是否吻合。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>代入 <code>calibrate(3000, 850, 0.3)</code>：<code>observed = 3000 / 850 ≈ 3.53</code>；<code>clamped</code> 落在 <code>[1, 8]</code> 区间内不受限，仍是 3.53；新系数 <code>= 3 * (1 - 0.3) + 3.53 * 0.3 = 2.1 + 1.059 ≈ 3.16</code>。这是一次示例演算，不是真实抓取的数据——用来验证你对公式的理解。</p>
+                <p>实际跑起来时，<code>/context</code> 第一行「估算系数」会从 <code>3.00</code> 开始，每次真实响应后小幅移动，通常几轮之内就会稳定在一个区间内（具体数值取决于你的对话语言、模型与端点）。如果发现系数一直在大幅跳动，回顾 4.4 节的 <code>clamped</code> 限幅——多半是端点偶尔返回了异常的 <code>usage</code>，但限幅会兜住极端值，不会让系数长期跑偏。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 5-2：把默认策略换成「真正调用模型」的摘要压缩</summary>
+          <div class="exercise-body">
+            <p>3.3 节埋下的方向：写一个新的 <code>CompressionStrategy</code>，不再用「如实报告省略了什么」的固定文案，而是真的调用 <code>LLMProvider</code>，让模型把 <code>dropped</code> 里的内容总结成一段简洁的摘要，再拼上 <code>recent</code> 尾部返回。提示：<code>CompressionStrategy</code> 的函数签名里没有 <code>LLMProvider</code> 参数，你需要在构造策略时把它「闭包」进去。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>思路：写一个返回 <code>CompressionStrategy</code> 的工厂函数，参数里带上 <code>provider</code>，函数体里对 <code>dropped</code> 部分发起一次独立的 <code>chat</code> 调用（不经过 agent loop，直接用 provider）：</p>
+                <figure class="code-block" data-lang="ts">
+                  <figcaption class="code-head">
+                    <span class="code-file">练习答案，非快照代码</span>
+                    <span class="code-lang">ts</span>
+                  </figcaption>
+                  <pre><code>import type { LLMProvider, ChatMessage } from "../../kernel/llm.js";
+import type { CompressionStrategy } from "./strategies.js";
+
+export function createLLMSummaryStrategy(provider: LLMProvider, keepRecentTurns = 3): CompressionStrategy {
+  return function () {
+    throw new Error("练习：把 messages 拆成 dropped/recent，对 dropped 调用 provider.chat 生成摘要，" +
+      "再返回 [{ role: 'user', content: summaryText }, ...recent]；注意这个函数不再是纯同步的，" +
+      "CompressionStrategy 签名要求返回 ChatMessage[]——你可能需要把 index.ts 的调用点从同步取值" +
+      "改造成可以 await 的形式，或者维护一个内部的 pending Promise。");
+  };
+}</code></pre>
+                </figure>
+                <p>做这道题会撞上一个有意思的边界：<code>CompressionStrategy</code> 目前的类型是同步返回 <code>ChatMessage[]</code>，而调用模型必然是异步的。这恰恰暴露了「策略可替换」这个设计目前留了一条缝——如果你真的要实现它，需要先把 <code>CompressionStrategy</code> 的类型改成 <code>Promise&lt;ChatMessage[]&gt;</code>（<code>index.ts</code> 里 <code>beforeRequest</code> 本身已经是 <code>async</code>，改起来影响面很小）。想清楚这一步「该不该改类型、改了会影响谁」，比写出调用模型的那几行代码更有价值——这正是读接口、改接口时最需要培养的判断力。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 5-3：复现「压缩打掉缓存」，并给出你自己的阈值建议</summary>
+          <div class="exercise-body">
+            <p>在你自己的一个真实小项目目录里（参考第 02 章 5.3 节末尾的做法：工具支持绝对路径，或把整个快照目录拷到目标项目旁边运行），仿照 5.2 节的方法把 <code>CONTEXT_TOKEN_THRESHOLD</code> 调低，提出一个需要多次工具调用的问题（比如「依次读取项目里的 N 个文件并总结」），记录每一轮的 <code>⧉ prompt cache 命中</code> 百分比，直到至少触发一次压缩。写下：压缩前后命中率各自大致是多少？如果这是你日常真实会用到的一个任务，你会把 <code>CONTEXT_TOKEN_THRESHOLD</code> 设成多大？为什么？</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>预期观察与 5.3 节的实测应该是同一种模式：压缩前命中率随着重复的历史前缀累积而走高（通常能到 70%~90%），压缩一发生就骤降到只剩最前面稳定不变的部分（system prompt/记忆）还能命中，往往在 20%~30% 或更低。</p>
+                <p>阈值建议没有标准答案，但判断依据是确定的（呼应 3.5 节）：如果你的真实任务是「一次性长任务、很少走回头路」（比如一次性批量处理一堆文件），缓存命中率本来的价值就不大，激进压缩（低阈值）代价很小，优先保安全边际；如果你的真实任务是「反复追问、多轮往复」（比如结对编程式的持续对话），前缀复用的价值很高，阈值应该设得更宽松，让压缩尽量晚发生。生产环境的经验法则是模型上下文窗口的 70%~85%，但「一刀切」不如「先测一次自己的真实任务再定」。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：把 CONTEXT_TOKEN_THRESHOLD 当成模型的硬性上限</p>
+          <p>症状：以为把阈值设成和模型上下文窗口一样大，就能「精确利用满窗口」。事实是：这个阈值只是本章扩展自己的估算触发线，不是任何 API 强制的东西——真正的硬上限由模型端决定，且我们的估算本身有偏差（2.2/2.3 节）。设置阈值时要考虑「估算可能比真实值低一些」这层安全余量，这正是官方建议「设成窗口的 70%~85%」而不是 100% 的原因。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：调低阈值后，短对话里始终看不到压缩触发</p>
+          <p>症状：<code>CONTEXT_TOKEN_THRESHOLD</code> 已经调得很低，估算 token 数明明超过了阈值，终端却始终没打印 <code>⊙</code> 压缩提示。原因很可能是历史本身太短——<code>createSlidingWindowStrategy</code> 里 <code>if (cutIndex &lt; 3) return messages;</code> 这道护栏会在消息数不够一整轮时直接放弃压缩（4.6 节）。<code>keepRecentTurns</code> 默认是 3（6 条消息），只有历史长度超过 <code>6 + 3 = 9</code> 条，压缩才有意义。排查法：先问几个会触发工具调用的问题把历史撑长，或者暂时把 <code>keepRecentTurns</code> 调小做实验。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：自己写压缩策略时违反了「原样返回引用」的约定</p>
+          <p>症状：写了一个自定义 <code>CompressionStrategy</code>，逻辑上「不需要压缩」的分支写成了 <code>return [...messages]</code>（或者用 <code>.map()</code>/<code>.filter()</code> 之类总会产出新数组的写法），结果 <code>/context</code> 显示每一轮都「触发了压缩」，压缩计数器疯狂增长，终端也刷起了没意义的 <code>⊙</code> 提示。原因是 3.2 节强调过的约定：<code>index.ts</code> 用 <code>compressed === messages</code> 判断「策略认为不用动」，而 <code>[...messages]</code> 生成的是内容相同、但引用不同的新数组，<code>===</code> 恒为 <code>false</code>。对策：策略函数里「什么都不改」的分支，必须原样 <code>return</code> 传入的 <code>messages</code> 参数本身。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：自定义策略函数抛了异常，整轮对话直接终止</p>
+          <p>症状：自己写的压缩策略里有个边界情况没处理好（比如访问了越界的数组下标），一抛异常，本来只是想「压缩失败就算了」，结果整个 <code>run()</code> 直接终止报错。这不是 bug，是 D20 定的 hook 异常语义：<code>before_request</code> 属于「异常上抛、终止本次 run」的一档（因为此刻对话历史仍是自洽的，用户可以放心重试），与 <code>before_tool</code>「异常按拒绝处理」、<code>after_response</code>「异常只警告不中断」都不同。写自定义策略时，如果某个分支本身容易出错（比如依赖网络的摘要生成），要么在策略内部 <code>try/catch</code> 兜底降级为「不压缩」，要么想清楚「这一轮失败、用户重试」是你能接受的行为。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 5：做完压缩相关的实验，忘了把阈值调回去</p>
+          <p>症状：为了在几分钟内看到压缩触发，把 <code>CONTEXT_TOKEN_THRESHOLD</code> 设成了 <code>80</code>（5.2 节的演示技巧），实验做完却忘了取消这个环境变量，后续正常使用时压缩频繁触发、缓存命中率长期在低位、模型也可能因为历史被过早折叠而「忘」得比预期快。这类环境变量最容易在换终端窗口、写自动化脚本时被无意间继承下来。对策：做完压缩实验后执行 <code>unset CONTEXT_TOKEN_THRESHOLD</code>（PowerShell 用 <code>Remove-Item Env:CONTEXT_TOKEN_THRESHOLD</code>），或者干脆用一个新的终端窗口做实验。</p>
+        </div>
+        <div class="callout callout-info">
+          <p class="callout-title">顺带说清：thinking 块与本章 token 估算的关系</p>
+          <p>第 01 章留过一句话没展开：「思考块（thinking block）……思考块第 05 章正式讲」。简单兑现：thinking block 是部分新模型在给出最终文字回答前，先输出的一段可见「内部推理」内容，协议要求它在多轮对话里被原样回传。<code>kernel/llm.ts</code> 默认设置 <code>thinking: { type: "disabled" }</code>，目的是聚焦教学、避免多一种块类型的噪音——本站 AI 助教的 <code>buildRequest</code> 出于同样的即时问答场景需求，也做了同样的选择（2.7 节）。</p>
+          <p>它和本章的关系：如果你的模型要求必须开启思考（删掉那一行 <code>disabled</code> 设置），thinking 内容会计入这一轮真实的 <code>usage.outputTokens</code>——账单会变贵，这是实打实的影响。但对本章的 token 估算与校准链路，它的影响到此为止：<code>AnthropicProvider.chat</code> 的防御性过滤——<code>data.content.filter((b) =&gt; b.type === "text" || b.type === "tool_use")</code>——只放行 text 与 tool_use 两种块，thinking 块根本不会进入内部的 <code>ChatMessage.content</code>，也就从未写入历史、从未被下一轮请求重新发送。<code>tokenizer.ts</code> 的 <code>messageChars</code>（4.3 节）统计的是 <code>ChatMessage</code> 数组，自然看不到它；<code>TokenCalibrator.calibrate()</code>（4.4 节）只消费 <code>inputTokens</code>（与 <code>cacheReadTokens</code>），同样不读取 <code>outputTokens</code>，也就不会被本轮 thinking 的长度牵动。换句话说：thinking 块只让这一轮更贵，不会拖累后续轮次的估算或压缩判断。深入的「如何看待 thinking 场景下的成本」不在本课展开，感兴趣可参考第 8 节延伸阅读。</p>
+        </div>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="本课程零运行时依赖，不引入任何官方 tokenizer 库——每家模型的分词器都不同，装哪个都不通用，那本身也是一个不小的依赖。字符数估算是业界通用的轻量替代方案，配合真实 usage 做持续校准。">
+          <p class="quiz-q">1. tokenizer.ts 为什么按字符数估算 token，而不是引入一个官方分词库？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 本课程零运行时依赖，且各家模型分词器不同、装哪个都不通用</button></li>
+            <li><button type="button" class="quiz-option">B. 字符数估算比官方分词器更精确</button></li>
+            <li><button type="button" class="quiz-option">C. Node.js 内置的 fetch 不支持调用分词库</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="calibrate() 用「本次实测的系数」与「旧系数」做指数滑动平均（smoothing 默认 0.3），而不是直接覆盖，是为了避免网络抖动、端点返回诡异 usage 等单次异常值把系数一次性带偏太多——配合 [1,8] 限幅双重防护。">
+          <p class="quiz-q">2. TokenCalibrator.calibrate() 为什么要和旧系数做指数滑动平均，而不是直接用最新一次实测值覆盖？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 直接覆盖在 TypeScript 里语法不允许</button></li>
+            <li><button type="button" class="quiz-option">B. 滑动平均能让系数保持恒定不变</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 避免单次异常 usage（网络抖动、端点诡异返回等）把系数一次性带偏</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="CompressionStrategy 约定「不需要压缩时原样返回入参里的 messages 引用」，是为了让调用方能用 === 判断「这一轮没有发生变化」；如果每次都返回内容相同但引用不同的新数组（如 [...messages]），=== 恒为 false，会被误判为一直在压缩（第 7 节坑 3）。">
+          <p class="quiz-q">3. CompressionStrategy 的约定里，为什么「认为不需要压缩」时必须原样返回入参的 messages 引用？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 因为 JavaScript 数组不能被复制</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 好让 index.ts 用 === 判断「没有发生变化」，避免误判为压缩</button></li>
+            <li><button type="button" class="quiz-option">C. 因为压缩策略被要求是异步函数</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="调用模型生成摘要要再发一次请求：多一次网络延迟、多一次计费、多一条可能失败的路径。这些复杂度对讲清楚「压缩是什么」是不必要的负担，所以默认策略选择确定性的滑动窗口+折叠摘要；真正的摘要式压缩留作练习 5-2。">
+          <p class="quiz-q">4. 默认的滑动窗口压缩策略为什么不调用模型生成真正的摘要？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 调用模型要多发一次请求，占轮次、花钱、还要处理它自己的失败——对教学是不必要的复杂度</button></li>
+            <li><button type="button" class="quiz-option">B. LLMProvider 接口不支持在压缩场景下被调用</button></li>
+            <li><button type="button" class="quiz-option">C. 因为压缩必须在 100 毫秒内完成，调用模型来不及</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="prompt cache 依靠请求前缀的逐字节匹配才能命中。压缩会用一条新摘要替换掉早期历史，即便语义上大致等价，字节层面已经是另一段文本，端点找不到匹配的缓存前缀，只能重新处理——这正是本章实测（5.3/3.5 节）里命中率从 79%~91% 骤降到约 21% 的原因。">
+          <p class="quiz-q">5. 本章实测显示，压缩触发后 prompt cache 命中率会大幅下降，最直接的原因是什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. DeepSeek 端点在压缩后会自动关闭缓存功能</button></li>
+            <li><button type="button" class="quiz-option">B. 压缩会清空模块级的估算系数，导致缓存失效</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 压缩改写了对话历史前缀，端点原本缓存匹配的前缀不再逐字节相同</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>ch05 快照在本机跑通：/context 能查看估算系数、历史 token 数、压缩阈值与已触发压缩次数</span></label></li>
+          <li><label><input type="checkbox"> <span>调低 CONTEXT_TOKEN_THRESHOLD 后，亲眼在终端看到过 ⊙ 压缩触发与 ⧉ 缓存命中两类提示行</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 tokenizer.ts「估算 + 校准」两步与「宁可估多不要估少」的取舍方向</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 CompressionStrategy 接口把「要不要压」和「怎么压」拆开的设计动机，以及默认策略为什么不调用模型</span></label></li>
+          <li><label><input type="checkbox"> <span>能用本章实测数据解释「压缩会打掉缓存命中率」这一真实工程取舍，并说出该怎么权衡阈值</span></label></li>
+          <li><label><input type="checkbox"> <span>能说清 thinking 块与本章 token 估算的关系（内核为什么默认关闭它，开启后会怎样）</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener">Anthropic《Effective context engineering for AI agents》</a> —— 官方工程博客对「上下文工程」这个术语本身的定义与实践建议，本章标题直接取自这里的说法。</li>
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Anthropic 官方文档《Prompt caching》</a> —— 显式 <code>cache_control</code> 的完整用法：本章教学口径只讲原理、不实现，这里是深入细节的权威来源。</li>
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/context-windows" target="_blank" rel="noopener">Anthropic 官方文档《Context windows》</a> —— 各模型上下文窗口大小与计算方式，是给「生产阈值设为窗口 70%~85%」这条建议找准确数字的地方。</li>
+          <li><a href="https://code.claude.com/docs/en/costs" target="_blank" rel="noopener">Claude Code 官方文档：成本与上下文管理</a> —— 成熟工具形态的 <code>/compact</code>、<code>/cost</code> 等命令实际长什么样，对照 3.4 节的表格阅读。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 06 章《权限与安全》。本章处理的是「模型看到什么」，下一章处理「模型能做什么」。第 04 章的 SAFETY 节把「不要执行破坏性操作」写进了 system prompt，但那始终只是一句「君子约定」——本章 5.2 节的安全提示也重复了同一句免责声明：三个能改动你机器的工具目前毫无确认机制。下一章会把这句约定从 prompt 升级为真正的机制：借助 <code>before_tool</code> 切点做确定性拦截，让「危险操作需要用户确认」第一次成为硬约束而不是概率性的期望。</p>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>深绿终端 · AI×游戏</title>
+<style>
+  :root { --g:#00ff41; --gd:#008f26; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#020a03; color:var(--g); font-family:Consolas,"Courier New",monospace; min-height:100vh; }
+  ::selection { background:var(--g); color:#020a03; }
+  .scan { position:fixed; inset:0; pointer-events:none; z-index:50; opacity:.5; background:repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,255,65,.035) 2px 4px); }
+  .vignette { position:fixed; inset:0; pointer-events:none; z-index:49; box-shadow:inset 0 0 180px rgba(0,0,0,.92); }
+  .terminal { max-width:980px; margin:0 auto; padding:0 20px 70px; }
+  .titlebar { margin-top:30px; border:1px solid var(--gd); border-bottom:none; background:#03140a; display:flex; justify-content:space-between; padding:9px 14px; font-size:13px; letter-spacing:1px; }
+  .tabs { display:flex; gap:0; border:1px solid var(--gd); border-bottom:none; background:#02110a; }
+  .tab { flex:1; background:none; border:none; color:var(--g); font-family:inherit; font-size:13px; padding:11px 8px; cursor:pointer; letter-spacing:1px; border-right:1px solid var(--gd); }
+  .tab:last-child { border-right:none; }
+  .tab:hover { background:rgba(0,255,65,.08); }
+  .tab.active { background:var(--g); color:#020a03; font-weight:700; }
+  .window { border:1px solid var(--gd); background:rgba(0,20,8,.92); padding:20px 22px 18px; box-shadow:0 0 34px rgba(0,255,65,.12); }
+  .boot { font-size:12.5px; line-height:1.9; margin-bottom:16px; white-space:pre-wrap; }
+  .dim { color:var(--gd); }
+  .feed-title { font-size:13px; border-bottom:1px solid var(--gd); padding-bottom:7px; margin-bottom:4px; letter-spacing:2px; }
+  .item { padding:13px 2px; border-bottom:1px dashed rgba(0,143,38,.45); }
+  .item:last-child { border-bottom:none; }
+  .item h2 { font-size:14.5px; font-weight:700; line-height:1.5; cursor:pointer; }
+  .item h2::before { content:">_ "; }
+  .item h2:hover { background:var(--g); color:#020a03; padding:0 4px; }
+  .item .out { margin:6px 0 0 22px; font-size:12px; color:#7fe69a; line-height:1.7; }
+  .item .meta { margin:7px 0 0 22px; font-size:11px; color:var(--gd); }
+  .meta .ok { color:var(--g); }
+  .input-line { display:flex; align-items:center; margin-top:16px; font-size:13px; }
+  .caret { width:9px; height:17px; background:var(--g); display:inline-block; margin-left:6px; animation:bl 1s steps(1) infinite; }
+  @keyframes bl { 50%{opacity:0} }
+  footer { margin-top:20px; font-size:11.5px; color:var(--gd); }
+  footer a { color:var(--g); text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="scan"></div><div class="vignette"></div>
+<div class="terminal">
+  <div class="titlebar"><span>root@neural-core: ~/feed-console</span><span>v2.1</span></div>
+  <div class="tabs">
+    <button class="tab active" data-cat="ai">AI 资讯</button>
+    <button class="tab" data-cat="game">游戏资讯</button>
+    <button class="tab" data-cat="idea">游戏创意</button>
+    <button class="tab" data-cat="news">综合资讯</button>
+  </div>
+  <div class="window">
+    <div class="boot"><span class="dim">$ </span>system boot --channel all-feeds
+<span class="dim">[ OK ]</span> 订阅源: 36kr / gcores / ithome / sspai
+<span class="dim">[ OK ]</span> 神经缓存初始化……完成</div>
+    <div class="feed-title">// <span id="catLabel">AI 资讯</span> —— 最近 5 条 <span id="liveMark"></span></div>
+    <div id="feed"></div>
+    <div class="input-line"><span>$ </span><span id="status">读取数据中…</span><span class="caret"></span></div>
+    <footer>[style 02/20] <a href="index.html">← back to index</a></footer>
+  </div>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveMark = document.getElementById("liveMark");
+const statusEl = document.getElementById("status");
+
+function render(items){
+  feedEl.innerHTML = items.map(it => `
+    <article class="item">
+      <h2>${e(it.t)}</h2>
+      <p class="out">${e(it.d || "")}</p>
+      <div class="meta"><span class="ok">[OK]</span> ${e(it.s || "feed")} · ${e(it.tm || "")}</div>
+    </article>`).join("");
+  statusEl.textContent = live ? "已连接实时源，数据持续更新中" : "内置数据模式（离线可用）";
+  liveMark.textContent = live ? " [LIVE]" : "";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    catLabel.textContent = CAT_CN[tab.dataset.cat];
+    render(await load(tab.dataset.cat));
+  });
+});
+(async () => { render(await load("ai")); })();
+</script>
+</body>
+</html>

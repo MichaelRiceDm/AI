@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="延伸阅读地图：《从零构建 AI Agent》各章第 8 节延伸阅读的全量汇总索引，按章组织，保留原链接与原说明。">
+  <title>延伸阅读地图 · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="./assets/css/style.css">
+</head>
+<body data-root="./" data-page="reading-map" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（与章节页同构，勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="./index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <header class="page-header">
+          <p class="page-eyebrow">参考资料 · 延伸阅读地图</p>
+          <h1>延伸阅读地图</h1>
+          <p class="page-lead">全书各章第 8 节「延伸阅读」的全量汇总索引，按章组织，链接与说明与章节正文完全一致。</p>
+        </header>
+
+        <div class="callout callout-info">
+          <p class="callout-title">这一页怎么用</p>
+          <p>本页是<strong>机械汇总</strong>：每一条的标题、链接与那句说明，都原样取自对应章节第 8 节，没有增删改写。它解决的是「我记得某章推荐过一篇讲 X 的文章，但忘了是哪一章」这类问题——直接用浏览器的页内查找（<code>Ctrl</code>/<code>⌘</code> + <code>F</code>）全页搜索即可。</p>
+          <p>覆盖范围：ch00~ch11 共 12 章、<strong>41 条</strong>推荐（去重后 <strong>32 个</strong>不同来源）。ch12 尚未产出，其条目待补。</p>
+          <p>所有链接都是站外普通超链接，指向各自的官方站点；教程站本身不加载任何外部资源，离线打开本页依然可读，只是链接需要联网才能打开。</p>
+        </div>
+
+        <div class="callout callout-tip">
+          <p class="callout-title">被多章反复引用的 5 条</p>
+          <p>如果只挑几篇读，先读这几条——它们在不同章节被重复推荐，说明覆盖的是贯穿全书的问题：</p>
+          <ul>
+            <li>Anthropic《Building Effective Agents》——被 <strong>6 章</strong>引用（ch00 / ch02 / ch07 / ch09 / ch10 / ch11）</li>
+            <li>pi 仓库——被 2 章引用（ch00 / ch03）</li>
+            <li>Anthropic tool use 官方文档——被 2 章引用（ch01 / ch02）</li>
+            <li>Anthropic《Claude Code: Best practices for agentic coding》——被 2 章引用（ch04 / ch10）</li>
+            <li>Claude Code 官方最佳实践文档——被 2 章引用（ch06 / ch07）</li>
+          </ul>
+        </div>
+
+        <h2 id="rm-ch00">ch00 导论：Agent = Model + Harness</h2>
+        <p class="rm-meta">基础篇 · 4 条 · <a href="./chapters/ch00-intro.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">什么时候该用固定流程（workflow）、什么时候才真的需要 Agent；也是「从直接调用 API 开始、少用框架」这一立场的出处。</span></li>
+          <li><a href="https://mariozechner.at/posts/2025-11-30-pi-coding-agent/" target="_blank" rel="noopener">pi 作者 Mario Zechner 的设计复盘</a><span class="rm-host">mariozechner.at</span><br>
+            <span class="rm-note">miniharness 对标的「极简内核 + 高扩展」理念从何而来，一手的取舍记录。</span></li>
+          <li><a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">pi 仓库</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">一个真实生产可用的极简 Agent 框架，学完 ch03 后回来读它的内核会格外有共鸣。</span></li>
+          <li><a href="https://code.claude.com/docs/en/agent-sdk" target="_blank" rel="noopener">Claude Agent SDK 文档</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">工业级 Harness 长什么样；收官章会拿 miniharness 与它逐模块对照。</span></li>
+        </ul>
+
+        <h2 id="rm-ch01">ch01 与模型对话</h2>
+        <p class="rm-meta">基础篇 · 3 条 · <a href="./chapters/ch01-model-api.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://platform.claude.com/docs/en/api/messages" target="_blank" rel="noopener">Anthropic Messages API 参考</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">请求与响应每个字段的权威定义，对照 llm.ts 的类型层读，看看我们「刻意不建模」了哪些字段。</span></li>
+          <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Anthropic tool use 官方文档</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">本章拆解的每条协议规则（配对校验、user 角色回填）都能在此找到出处，还有强制调用等本章未涉及的进阶用法。</span></li>
+          <li><a href="https://platform.openai.com/docs/api-reference/chat" target="_blank" rel="noopener">OpenAI Chat Completions API 参考</a><span class="rm-host">platform.openai.com</span><br>
+            <span class="rm-note">「兼容端点」们模仿的原始格式；对照 toOAIMessages 的每一步转换读，两种方言的差异一目了然。</span></li>
+        </ul>
+
+        <h2 id="rm-ch02">ch02 最小 Agent Loop</h2>
+        <p class="rm-meta">基础篇 · 3 条 · <a href="./chapters/ch02-agent-loop.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview" target="_blank" rel="noopener">Anthropic tool use 官方文档</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">tool_use / tool_result 协议的权威定义，含并行调用、强制调用等本章未展开的细节。</span></li>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">官方对 agent loop 的抽象：「augmented LLM 在循环中基于环境反馈自主行动」；也帮你判断手头的问题到底需不需要 Agent。</span></li>
+          <li><a href="https://ampcode.com/notes/how-to-build-an-agent" target="_blank" rel="noopener">Thorsten Ball《How to Build an Agent》</a><span class="rm-host">ampcode.com</span><br>
+            <span class="rm-note">用几百行 Go 写出最小编程 Agent 的名文，与本章异曲同工。读完你会更确信：循环本身不难，难的是想通它为什么这么设计。</span></li>
+        </ul>
+
+        <h2 id="rm-ch03">ch03 工具系统与扩展机制</h2>
+        <p class="rm-meta">基础篇 · 3 条 · <a href="./chapters/ch03-tools-extensions.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/writing-tools-for-agents" target="_blank" rel="noopener">Anthropic《Writing effective tools for agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">工具设计原则的官方版：description 是给模型的文档、错误信息要可行动、返回值要节省 token，与本章三原则一一对得上。</span></li>
+          <li><a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">pi 仓库</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">「极简内核 + 一切皆扩展」的生产级样本，miniharness 的对标物。第 00 章的预言现在兑现：读它的内核，把每个模块对号入座到你的 extensions.ts 上。</span></li>
+          <li><a href="https://code.claude.com/docs/en/hooks-guide" target="_blank" rel="noopener">Claude Code Hooks 文档</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">工业级 Agent 的 hook 系统：PreToolUse / PostToolUse / SessionStart 等事件与本章五切点高度同构，对照读能看清「进程内函数」与「配置驱动外部命令」两条路线的取舍。</span></li>
+        </ul>
+
+        <h2 id="rm-ch04">ch04 System Prompt 与记忆</h2>
+        <p class="rm-meta">进阶篇 · 4 条 · <a href="./chapters/ch04-prompt-memory.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/system-prompts" target="_blank" rel="noopener">Anthropic《Giving Claude a role with a system prompt》</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">官方的 system prompt 使用指南：为什么角色设定放 system 而不是 user，以及它对输出质量的实测影响。</span></li>
+          <li><a href="https://www.anthropic.com/engineering/claude-code-best-practices" target="_blank" rel="noopener">Anthropic《Claude Code: Best practices for agentic coding》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">官方工程博客里关于 CLAUDE.md 的实战建议（写什么、怎么修剪、如何当作提示词来迭代调优），与本章 AGENT.md 的方法论一脉相承。</span></li>
+          <li><a href="https://code.claude.com/docs/en/memory" target="_blank" rel="noopener">Claude Code memory 官方文档</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">成熟形态的项目记忆长什么样：多级记忆文件的查找与合并、@ 导入、# 快速追加。对照 3.5 节的表格阅读，看清「单文件版」到「产品版」的距离。</span></li>
+          <li><a href="https://agents.md" target="_blank" rel="noopener">AGENTS.md 规范</a><span class="rm-host">agents.md</span><br>
+            <span class="rm-note">社区把「项目记忆文件」沉淀成的跨工具开放规范。读一读它的动机部分，你会发现与本章 memory 扩展的设计动机高度重合。</span></li>
+        </ul>
+
+        <h2 id="rm-ch05">ch05 上下文工程</h2>
+        <p class="rm-meta">进阶篇 · 4 条 · <a href="./chapters/ch05-context.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener">Anthropic《Effective context engineering for AI agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">官方工程博客对「上下文工程」这个术语本身的定义与实践建议，本章标题直接取自这里的说法。</span></li>
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching" target="_blank" rel="noopener">Anthropic 官方文档《Prompt caching》</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">显式 <code>cache_control</code> 的完整用法：本章教学口径只讲原理、不实现，这里是深入细节的权威来源。</span></li>
+          <li><a href="https://platform.claude.com/docs/en/build-with-claude/context-windows" target="_blank" rel="noopener">Anthropic 官方文档《Context windows》</a><span class="rm-host">platform.claude.com</span><br>
+            <span class="rm-note">各模型上下文窗口大小与计算方式，是给「生产阈值设为窗口 70%~85%」这条建议找准确数字的地方。</span></li>
+          <li><a href="https://code.claude.com/docs/en/costs" target="_blank" rel="noopener">Claude Code 官方文档：成本与上下文管理</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">成熟工具形态的 <code>/compact</code>、<code>/cost</code> 等命令实际长什么样，对照 3.4 节的表格阅读。</span></li>
+        </ul>
+
+        <h2 id="rm-ch06">ch06 权限与安全</h2>
+        <p class="rm-meta">进阶篇 · 3 条 · <a href="./chapters/ch06-permissions.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noopener">OWASP Top 10 for Large Language Model Applications</a><span class="rm-host">owasp.org</span><br>
+            <span class="rm-note">「LLM01: Prompt Injection」风险条目的行业权威来源，对提示注入的分类与应对建议比本章覆盖得更系统。</span></li>
+          <li><a href="https://code.claude.com/docs/en/best-practices" target="_blank" rel="noopener">Claude Code 官方最佳实践文档</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">官方对权限确认、人工在环等实践的第一手说明，可与 3.5 节的对照表一起读。</span></li>
+          <li><a href="https://code.claude.com/docs/en/settings" target="_blank" rel="noopener">Claude Code 官方文档《Settings》</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">allow / ask / deny 规则在真实产品里的配置写法，对照本章 <code>policy.ts</code> 的规则表阅读。</span></li>
+        </ul>
+
+        <h2 id="rm-ch07">ch07 规划与 Subagent</h2>
+        <p class="rm-meta">进阶篇 · 3 条 · <a href="./chapters/ch07-subagent.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">系统梳理 prompt chaining、routing、parallelization、orchestrator-workers 等编排模式，本章 dispatch_subagent 的「主 Agent 派发、子 Agent 执行、汇总结论」正是 orchestrator-workers 模式的一个最小教学实现。</span></li>
+          <li><a href="https://www.anthropic.com/engineering/multi-agent-research-system" target="_blank" rel="noopener">Anthropic 工程博客《How we built our multi-agent research system》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">真实生产级多智能体系统的设计细节，包括并行派发子 Agent、结果聚合、成本控制等本章明确留白的复杂度，可作为 3.4 节「为什么不做并发派发」的延伸参照。</span></li>
+          <li><a href="https://code.claude.com/docs/en/best-practices" target="_blank" rel="noopener">Claude Code 官方最佳实践文档</a><span class="rm-host">code.claude.com</span><br>
+            <span class="rm-note">官方对任务拆解、待办清单、subagent 编排等实践的第一手说明，可与 3.5 节的对照表一起读。</span></li>
+        </ul>
+
+        <h2 id="rm-ch08">ch08 MCP 与外部集成</h2>
+        <p class="rm-meta">进阶篇 · 4 条 · <a href="./chapters/ch08-mcp.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">Model Context Protocol 官方文档站</a><span class="rm-host">modelcontextprotocol.io</span><br>
+            <span class="rm-note">协议规范、架构概念、多种 transport 与能力协商的第一手说明，本章 2.1 节的协议概念全部对应这里的原始定义。</span></li>
+          <li><a href="https://www.anthropic.com/news/model-context-protocol" target="_blank" rel="noopener">Anthropic 官方公告《Introducing the Model Context Protocol》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">MCP 发布时的原始动机说明，理解「为什么要有一个统一协议」的背景。</span></li>
+          <li><a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">modelcontextprotocol/servers（官方参考 server 实现仓库）</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">本章连接的 filesystem 参考实现、以及练习 8-2 提到的 memory / fetch 等其他参考 server 都在这里。</span></li>
+          <li><a href="https://github.com/modelcontextprotocol/typescript-sdk" target="_blank" rel="noopener">modelcontextprotocol/typescript-sdk</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">本章唯一的运行时依赖 <code>@modelcontextprotocol/sdk</code> 的源码仓库，<code>Client</code>/<code>StdioClientTransport</code> 的实现细节都在这里。</span></li>
+        </ul>
+
+        <h2 id="rm-ch09">ch09 评测与可观测性</h2>
+        <p class="rm-meta">进阶篇 · 3 条 · <a href="./chapters/ch09-evals.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">其中「评估与迭代」相关的讨论，与本章「评测驱动迭代」的思路呼应。</span></li>
+          <li><a href="https://github.com/openai/evals" target="_blank" rel="noopener">openai/evals</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">业界一个成熟的开源评测框架，可以对照看看「规模更大、任务类型更丰富」的评测集长什么样，与本章 14 个任务的最小教学版本做个对比。</span></li>
+          <li><a href="https://opentelemetry.io/" target="_blank" rel="noopener">OpenTelemetry</a><span class="rm-host">opentelemetry.io</span><br>
+            <span class="rm-note">生产级可观测性的行业标准（指标、日志、追踪），本章 <code>extensions/trace</code> 是一个不依赖任何外部协议的最小教学版本，理解两者的差距有助于体会「教学最小实现」与「生产级实现」之间通常隔着什么。</span></li>
+        </ul>
+
+        <h2 id="rm-ch10">ch10 方向一：代码编程专精</h2>
+        <p class="rm-meta">高级篇 · 3 条 · <a href="./chapters/ch10-coding.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://www.anthropic.com/engineering/claude-code-best-practices" target="_blank" rel="noopener">Anthropic 工程博客《Claude Code Best Practices》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">官方对 <code>CLAUDE.md</code>、检索、验证等编程 Agent 实践的建议，与本章三块能力可逐项对照来读。</span></li>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">其中「工具设计」与「让 Agent 自我验证」的讨论，正对应本章 code-search 的契约设计与 verify-loop 的两条路。</span></li>
+          <li><a href="https://github.com/BurntSushi/ripgrep" target="_blank" rel="noopener">BurntSushi/ripgrep</a><span class="rm-host">github.com</span><br>
+            <span class="rm-note">练习 10-3 提到的高性能搜索引擎，读它的 README 能直观体会「真正的成本在跨平台原生二进制分发，而不在搜索算法」这句话。</span></li>
+        </ul>
+
+        <h2 id="rm-ch11">ch11 方向二：数据分析</h2>
+        <p class="rm-meta">高级篇 · 4 条 · <a href="./chapters/ch11-data-analysis.html#sec-quiz">前往本章第 8 节</a></p>
+        <ul class="rm-list">
+          <li><a href="https://nodejs.org/api/permissions.html" target="_blank" rel="noopener">Node.js 官方文档《Permissions》</a><span class="rm-host">nodejs.org</span><br>
+            <span class="rm-note">本章沙箱的地基。重点看它<strong>覆盖了哪些资源</strong>（fs / child_process / worker / addons / inspector / wasi）——你会发现列表里确实没有网络，这正是 2.3 节那条边界的出处。</span></li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc4180" target="_blank" rel="noopener">RFC 4180：Common Format and MIME Type for CSV Files</a><span class="rm-host">rfc-editor.org</span><br>
+            <span class="rm-note">短得可以一口气读完，读完你会明白 4.2 节那个状态机为什么必须逐字符扫描，以及为什么 <code>split(",")</code> 从一开始就是错的。</span></li>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic 工程博客《Building Effective Agents》</a><span class="rm-host">anthropic.com</span><br>
+            <span class="rm-note">其中关于「工具设计」的讨论，正对应本章 <code>query_data</code> 与 <code>run_analysis</code> 的能力分工：一件工具该做什么、不该做什么，比它做得多好更重要。</span></li>
+          <li><a href="https://vega.github.io/vega-lite/" target="_blank" rel="noopener">Vega-Lite</a><span class="rm-host">vega.github.io</span><br>
+            <span class="rm-note">练习 11-4 要换的那套图表语法。翻一遍它的示例库，就能直观感到本章手写的那两百行只覆盖了图表世界极小的一角，也能更清楚地判断「值不值得为它引入依赖」。</span></li>
+        </ul>
+
+        <h2 id="rm-ch12">ch12 收官与毕业项目 <span class="badge badge-pending">待补</span></h2>
+        <p class="rm-meta">收官 · 条目待补</p>
+        <div class="callout callout-warn">
+          <p class="callout-title">本章尚未产出</p>
+          <p>ch12（收官与毕业项目）尚未开工，其第 8 节延伸阅读还不存在，因此本页暂无该章条目。ch12 正文完稿后，请把它的第 8.3 节条目按同样格式补进这里——本页与章节正文的对应关系必须是全量的，缺一条就失去索引价值。</p>
+        </div>
+
+        <h2 id="rm-more">继续查阅</h2>
+        <div data-resource-cards="others"><!-- 其余资源页入口由 assets/js/main.js 生成 --></div>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+          <p>本页为各章第 8 节延伸阅读的机械汇总，内容以章节正文为准</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="./assets/js/main.js"></script>
+  <script src="./assets/js/assistant.js"></script>
+</body>
+</html>

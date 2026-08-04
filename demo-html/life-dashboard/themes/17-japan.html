@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>和风杂志 · 我的房间</title>
+<style>
+  :root{--red:#c3272b;--ink:#2a2a2a;--gold:#b8943d;--bg:#f7f2e7}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--ink);font-family:"Yu Mincho","Hiragino Mincho ProN","Songti SC","SimSun",serif;min-height:100vh;background-image:radial-gradient(rgba(140,120,80,.06) 1px,transparent 1px);background-size:6px 6px}
+  .wave{position:fixed;left:0;right:0;bottom:0;height:110px;opacity:.14;pointer-events:none;background:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120"><path d="M0 60 Q 50 20 100 60 T 200 60 T 300 60 T 400 60" stroke="%232a2a2a" stroke-width="6" fill="none"/><path d="M0 90 Q 50 50 100 90 T 200 90 T 300 90 T 400 90" stroke="%23c3272b" stroke-width="4" fill="none"/></svg>') repeat-x bottom;background-size:400px 120px}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:34px 28px 64px;position:relative}
+
+  /* 唤醒：和扇展开 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .8s,visibility .8s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-fan{width:200px;height:200px;margin:0 auto;border-radius:0 0 50% 50%/0 0 100% 100%;background:linear-gradient(180deg,#fffdf5,#f3ead6);border:2px solid var(--ink);border-top:none;position:relative;overflow:hidden;animation:fan .9s ease both;transform-origin:top}
+  @keyframes fan{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+  .wake-fan::before{content:"✿";position:absolute;top:26%;left:50%;transform:translateX(-50%);color:var(--gold);font-size:26px}
+  .wake-fan .sl1,.wake-fan .sl2{position:absolute;top:0;bottom:0;width:1px;background:rgba(42,42,42,.25)}
+  .wake-fan .sl1{left:33%}.wake-fan .sl2{left:66%}
+  .wake-title{text-align:center;font-size:34px;font-weight:900;letter-spacing:10px;margin-top:22px}
+  .wake-title .seal{display:inline-block;width:28px;height:28px;background:var(--red);color:#fff;font-size:16px;line-height:28px;text-align:center;border-radius:5px;margin-left:6px;transform:rotate(-8deg)}
+  .wake-sub{text-align:center;font-size:12px;letter-spacing:6px;color:#8a7f6a;margin-top:8px}
+  #wakeBtn{margin:30px auto 0;display:block;background:none;border:1.5px solid var(--ink);font-family:inherit;font-size:14px;letter-spacing:4px;padding:11px 40px;cursor:pointer;color:var(--ink)}
+  #wakeBtn:hover{background:var(--red);color:#fff;border-color:var(--red)}
+
+  header{text-align:center;margin-bottom:18px}
+  header h1{font-size:30px;font-weight:900;letter-spacing:8px}
+  header h1 .seal{display:inline-block;width:26px;height:26px;background:var(--red);color:#fff;font-size:15px;line-height:26px;text-align:center;border-radius:4px;transform:rotate(-8deg)}
+  .tabs{display:flex;justify-content:center;border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);margin-bottom:18px}
+  .resident{display:flex;align-items:center;justify-content:center;gap:18px;padding:12px 0;font-size:12.5px;color:#5a5244;flex-wrap:wrap}
+  .resident .w-temp{font-size:20px;font-weight:900;color:var(--red)}
+  .resident .r-text b{color:var(--red)}
+  .orn{display:flex;justify-content:center;align-items:center;gap:16px;margin:8px 0 22px;font-size:12px;color:var(--gold);letter-spacing:4px}
+  .orn::before,.orn::after{content:"";width:70px;border-top:1px solid var(--gold)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px}
+  .tile{position:relative;background:rgba(255,253,248,.8);border:1px solid #d8cfba;padding:18px 12px 14px;text-align:center;cursor:pointer;transition:all .18s}
+  .tile::before{content:"✿";position:absolute;top:9px;right:10px;color:var(--gold);font-size:12px}
+  .tile:hover{transform:translateY(-4px);box-shadow:0 10px 26px rgba(120,100,60,.16)}
+  .tile .tag{display:inline-block;background:var(--red);color:#fff;font-size:10px;letter-spacing:2px;padding:2px 10px;margin-bottom:10px;border-radius:2px}
+  .tile .ic{width:38px;height:38px;margin:0 auto 9px}
+  .tile .t-name{font-size:14.5px;font-weight:900;letter-spacing:1px}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;color:#8a7f6a}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:8px;left:8px;background:none;border:1px solid #d8cfba;color:#8a7f6a;font-size:10px;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .4s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;border-bottom:2px solid var(--ink);padding-bottom:10px}
+  .page-head h2{font-size:22px;font-weight:900;letter-spacing:2px}
+  .back{border:1px solid var(--ink);background:none;font-family:inherit;font-size:13px;letter-spacing:2px;padding:8px 18px;cursor:pointer}
+  .back:hover{background:var(--red);color:#fff;border-color:var(--red)}
+  .card{background:rgba(255,253,248,.8);border:1px solid #d8cfba;padding:20px}
+  .amount{font-size:38px;font-weight:900;color:var(--red)}
+  .amount small{font-size:12px;color:#8a7f6a;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid #e0d8c4;font-size:13.5px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;letter-spacing:3px;color:var(--gold);margin-bottom:9px}
+  .note{margin-top:14px;font-size:12px;color:#8a7f6a}
+  footer{margin-top:42px;text-align:center;font-size:11px;letter-spacing:4px;color:#8a7f6a}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wave"></div>
+<div class="wrap">
+  <div id="wake">
+    <div>
+      <div class="wake-fan"><div class="sl1"></div><div class="sl2"></div></div>
+      <div class="wake-title">我的房间<span class="seal">和</span></div>
+      <div class="wake-sub">和風 · 生活誌</div>
+      <button id="wakeBtn">開 卷</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><h1>我的房间<span class="seal">和</span></h1></header>
+    <div class="tabs"></div>
+    <section class="resident"><span class="w-temp">26°</span><span>上海 · 曇</span><span class="r-text">記録第 <b>12</b> 日</span></section>
+    <div class="orn">❖ 生活 <b id="dl"></b> ❖</div>
+    <section class="plugins" id="tiles"></section>
+    <footer>和风杂志 · 主题 17 &nbsp;|&nbsp; <a href="index.html">← 戻る</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">家計簿</h2><button class="back" onclick="goHome()">← 戻る</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>食事</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娯楽</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"家計簿",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒櫃",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"庭園",i:"../../../Asset/openmoji/seedling.svg",d:"12 日",s:true},{id:"game",n:"独立遊戲",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map((p,i)=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘要</button><span class="tag">${["生活","運動","微醺","庭","開発"][i%5]}</span><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .8s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

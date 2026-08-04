@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>留白极简 · AI×游戏</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#fafafa; color:#111; font-family:"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif; min-height:100vh; }
+  .wrap { max-width:880px; margin:0 auto; padding:80px 28px 110px; }
+  .k { font-size:11px; letter-spacing:5px; color:#999; text-transform:uppercase; }
+  h1 { font-size:60px; font-weight:800; letter-spacing:-2px; margin-top:16px; line-height:1.1; }
+  .sub { margin-top:18px; font-size:14px; color:#777; line-height:1.9; max-width:520px; }
+  .tabs { display:flex; gap:30px; margin:34px 0 10px; border-bottom:1px solid #e5e5e5; }
+  .tab { background:none; border:none; font-size:14px; letter-spacing:1px; color:#999; padding:12px 2px; cursor:pointer; position:relative; font-family:inherit; }
+  .tab::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:#111; transform:scaleX(0); transition:transform .2s ease; }
+  .tab:hover { color:#333; }
+  .tab.active { color:#111; font-weight:700; }
+  .tab.active::after { transform:scaleX(1); }
+  .head-line { display:flex; justify-content:space-between; align-items:baseline; margin-top:34px; }
+  .cat-label { font-size:15px; font-weight:700; letter-spacing:1px; }
+  .live-mark { font-size:11px; letter-spacing:2px; color:#aaa; }
+  .item { display:grid; grid-template-columns:48px 1fr auto; gap:22px; padding:30px 0; border-bottom:1px solid #e5e5e5; align-items:baseline; }
+  .item:first-of-type { border-top:1px solid #111; }
+  .num { font-size:12px; color:#aaa; font-variant-numeric:tabular-nums; }
+  .item h2 { font-size:20px; font-weight:600; letter-spacing:-.2px; line-height:1.5; cursor:pointer; transition:color .15s; }
+  .item h2:hover { color:#0071e3; }
+  .item p { grid-column:2; font-size:13px; color:#888; line-height:1.8; margin-top:8px; max-width:600px; }
+  .meta { font-size:11.5px; color:#bbb; white-space:nowrap; }
+  .meta .src { color:#333; border-bottom:1px solid #ccc; padding-bottom:1px; }
+  footer { margin-top:60px; display:flex; justify-content:space-between; font-size:12px; color:#aaa; letter-spacing:1px; }
+  footer a { color:#111; text-decoration:none; border-bottom:1px solid #111; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="k">AI × Game Daily — Issue 08.04</div>
+    <h1>资讯简讯</h1>
+    <p class="sub">剔除噪音，保留要点。四个频道，同一份冷静。</p>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+  </header>
+  <div class="head-line"><span class="cat-label" id="catLabel">AI 资讯</span><span class="live-mark" id="liveMark">BUILT-IN</span></div>
+  <div id="feed"></div>
+  <footer><span>留白极简 · 风格 05 / 20</span><a href="index.html">返回总览 →</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveMark = document.getElementById("liveMark");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  feedEl.innerHTML = items.map((it,i) => `
+    <article class="item">
+      <span class="num">${String(i+1).padStart(2,"0")}</span>
+      <div><h2>${e(it.t)}</h2><p>${e(it.d || "")}</p></div>
+      <div class="meta"><span class="src">${e(it.s || "—")}</span> · ${e(it.tm || "")}</div>
+    </article>`).join("");
+  liveMark.textContent = live ? "LIVE" : "BUILT-IN";
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    render(await load(tab.dataset.cat), tab.dataset.cat);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "service": "widget-api",
+  "port": 4173,
+  "env": "production"
+}

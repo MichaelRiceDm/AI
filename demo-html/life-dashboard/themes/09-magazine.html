@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>杂志编辑 · 我的房间</title>
+<style>
+  :root{--bg:#fbf9f4;--ink:#1a1a1a;--acc:#c8321f}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--ink);font-family:Georgia,"Songti SC","SimSun",serif;min-height:100vh}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:40px 28px 70px}
+
+  /* 唤醒：书页翻开 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:var(--bg);transition:opacity .8s,visibility .8s;perspective:1200px}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-book{position:relative;width:280px;height:190px;margin:0 auto 30px;transform-style:preserve-3d;animation:openBook 1.1s ease both}
+  @keyframes openBook{from{transform:rotateY(90deg)}to{transform:rotateY(0)}}
+  .wake-book .page-left,.wake-book .page-right{position:absolute;top:0;width:50%;height:100%;background:#fffdf5;border:1.5px solid var(--ink)}
+  .wake-book .page-left{left:0;border-radius:8px 0 0 8px;border-right:none;background:linear-gradient(90deg,#efe6d4,#fffdf5)}
+  .wake-book .page-right{right:0;border-radius:0 8px 8px 0;border-left:none}
+  .wake-book .spine{position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--ink);transform:translateX(-50%)}
+  .wake-book .line{position:absolute;left:14%;right:14%;height:1px;background:#d8d0bc}
+  .wake-book .l1{top:30%}.wake-book .l2{top:44%}.wake-book .l3{top:58%}.wake-book .l4{top:72%}
+  .wake-title{text-align:center;font-size:36px;font-weight:900;letter-spacing:2px}
+  .wake-title em{font-style:normal;color:var(--acc)}
+  .wake-sub{text-align:center;font-size:12px;letter-spacing:4px;color:#888;margin-top:8px;text-transform:uppercase}
+  #wakeBtn{margin:34px auto 0;display:block;background:none;border:1.5px solid var(--ink);font-family:Georgia,serif;font-size:13px;letter-spacing:3px;padding:12px 40px;cursor:pointer;color:var(--ink);transition:all .2s}
+  #wakeBtn:hover{background:var(--ink);color:#fff}
+
+  .masthead{text-align:center;border-bottom:3px double var(--ink);padding-bottom:12px;margin-bottom:20px}
+  .masthead .k{font-size:11px;letter-spacing:4px;color:#888;text-transform:uppercase}
+  .masthead h1{font-size:44px;font-weight:900;letter-spacing:1px;margin-top:4px}
+  .masthead h1 em{font-style:normal;color:var(--acc)}
+  .resident{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--ink);padding:12px 2px;margin-bottom:30px;font-size:12.5px;flex-wrap:wrap;gap:8px}
+  .resident .w-temp{font-size:24px;font-weight:900}
+  .resident .r-text{font-style:italic;color:#555}
+  .resident .r-text b{font-style:normal;color:var(--acc)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px;column-gap:34px}
+  .tile{position:relative;border-top:3px solid var(--ink);padding:18px 4px 12px;cursor:pointer;transition:all .15s}
+  .tile:hover h2{color:var(--acc)}
+  .tile .kicker{font-size:10px;letter-spacing:3px;color:var(--acc);text-transform:uppercase;margin-bottom:8px}
+  .tile .ic{width:36px;height:36px;margin-bottom:10px}
+  .tile .t-name{font-size:16px;font-weight:900}
+  .tile .t-desc{margin-top:6px;font-size:11.5px;color:#777;font-style:italic}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:14px;right:2px;background:none;border:1px solid #ccc;color:#999;font-size:10px;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity .15s}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .3s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;border-bottom:1px solid var(--ink);padding-bottom:10px}
+  .page-head h2{font-size:24px;font-weight:900}
+  .back{background:none;border:1px solid var(--ink);font-family:Georgia,serif;font-size:12px;padding:8px 18px;cursor:pointer}
+  .back:hover{background:var(--ink);color:#fff}
+  .amount{font-size:40px;font-weight:900}
+  .amount small{font-size:12px;color:#888;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #ddd;font-size:14px}
+  .row:last-child{border-bottom:none}
+  .row b{font-variant-numeric:tabular-nums}
+  .section-title{font-size:11px;letter-spacing:3px;color:var(--acc);text-transform:uppercase;margin-bottom:10px}
+  .note{margin-top:16px;font-size:12.5px;color:#777;font-style:italic}
+  footer{margin-top:50px;text-align:center;font-size:11px;letter-spacing:3px;color:#888;text-transform:uppercase}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="wake">
+    <div>
+      <div class="wake-book">
+        <div class="page-left"></div><div class="page-right"></div><div class="spine"></div>
+        <div class="line l1"></div><div class="line l2"></div><div class="line l3"></div><div class="line l4"></div>
+      </div>
+      <div class="wake-title">MY <em>ROOM</em></div>
+      <div class="wake-sub">Life &amp; Bits · 2026.08.04</div>
+      <button id="wakeBtn">OPEN ISSUE</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <div class="masthead"><div class="k">Vol.08 · 生活刊</div><h1>MY<em>ROOM</em></h1></div>
+    <section class="resident"><span class="w-temp">26°</span><span>上海 · 多云</span><span class="r-text">记录第 <b>12</b> 天 — 本期主题：坚持</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>杂志编辑 · 主题 09 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="section-title">本月支出</div>
+    <div class="amount">¥2,340<small>↓8%</small></div>
+    <div class="row"><span>餐饮</span><b>¥823</b></div>
+    <div class="row"><span>交通</span><b>¥310</b></div>
+    <div class="row"><span>娱乐</span><b>¥486</b></div>
+    <div class="note">存钱罐又沉了一点。</div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340 本月",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5 本周",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map((p,i)=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘要</button><div class="kicker">${["feature","column","review","folio","story"][i%5]}</div><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name">${p.n}</div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .8s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("dl").textContent=(n.getMonth()+1)+"月"+n.getDate()+"日";
+render();
+</script>
+</body>
+</html>

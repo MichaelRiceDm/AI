@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的房间 · 入口版</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root { --ink:#1a1a1a; --gray:#8f8f8f; --line:#e4e4e0; --paper:#fafaf8; }
+  body { background:var(--paper); color:var(--ink); font-family:"PingFang SC","Microsoft YaHei",sans-serif; min-height:100vh; }
+  .wrap { max-width:860px; margin:0 auto; padding:40px 24px 60px; }
+  img.ico { width:100%; height:100%; object-fit:contain; }
+
+  /* 通用页头 */
+  .page-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
+  .page-head h2 { font-size:22px; font-weight:800; }
+  .back {
+    border:1.5px solid var(--ink); background:#fff; color:var(--ink);
+    font-size:13px; padding:7px 16px; border-radius:8px; cursor:pointer;
+  }
+  .back:hover { background:var(--ink); color:#fff; }
+
+  /* 首页 */
+  #home .hello { margin-bottom:34px; }
+  #home .hello h1 { font-size:32px; font-weight:800; }
+  #home .hello .sub { margin-top:6px; font-size:12.5px; color:var(--gray); letter-spacing:2px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:16px; }
+  .tile {
+    background:#fff; border:1.5px solid var(--line); border-radius:14px;
+    padding:22px 16px 18px; text-align:center; cursor:pointer; transition:all .15s ease;
+  }
+  .tile:hover { border-color:var(--ink); transform:translateY(-2px); box-shadow:0 8px 20px rgba(0,0,0,.06); }
+  .tile:active { transform:translateY(0); }
+  .tile .ic { width:52px; height:52px; margin:0 auto 12px; }
+  .tile .t-name { font-size:15px; font-weight:700; }
+  .tile .t-desc { margin-top:6px; font-size:11.5px; color:var(--gray); }
+
+  /* 业务页 */
+  .page { display:none; }
+  .page.active { display:block; }
+  .card {
+    background:#fff; border:1.5px solid var(--line); border-radius:14px; padding:22px;
+  }
+  .amount { font-size:44px; font-weight:800; letter-spacing:-1px; }
+  .amount small { font-size:13px; font-weight:400; color:var(--gray); margin-left:8px; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; padding:11px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .row:last-child { border-bottom:none; }
+  .row b { font-variant-numeric:tabular-nums; }
+  .mt { margin-top:16px; }
+  .section-title { font-size:12px; letter-spacing:3px; color:var(--gray); margin-bottom:10px; text-transform:uppercase; }
+  .curve svg { width:100%; height:120px; display:block; }
+  .tag { display:inline-block; font-size:12px; border:1px solid var(--ink); border-radius:999px; padding:4px 14px; margin:4px 6px 0 0; }
+  .tag.hl { background:var(--ink); color:#fff; }
+  .note { margin-top:14px; font-size:12.5px; color:var(--gray); }
+  footer { margin-top:44px; font-size:11px; letter-spacing:2px; color:var(--gray); text-align:center; text-transform:uppercase; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ===== 首页：问候 + 插件入口墙 ===== -->
+  <section id="home">
+    <div class="hello">
+      <h1>你好，Michael</h1>
+      <div class="sub">8月4日 · 周二</div>
+    </div>
+    <div class="grid" id="tiles"></div>
+  </section>
+
+  <!-- ===== 业务页（由插件注册，这里先内置 4 个）===== -->
+  <section class="page" id="page-ledger">
+    <div class="page-head"><h2>记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>较上月 ↓8%</small></div>
+      <div class="row mt"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-fitness">
+    <div class="page-head"><h2>健身</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周训练 · 3/5 练</div>
+      <div class="curve">
+        <svg viewBox="0 0 800 120" preserveAspectRatio="none">
+          <polyline points="20,100 150,88 280,96 410,64 540,76 670,40 780,22"
+                    fill="none" stroke="#1a1a1a" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="20" cy="100" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/>
+          <circle cx="280" cy="96" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/>
+          <circle cx="540" cy="76" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/>
+          <circle cx="780" cy="22" r="5" fill="#1a1a1a"/>
+        </svg>
+      </div>
+      <div class="note">曲线在往上走，保持住。</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-bar">
+    <div class="page-head"><h2>酒柜</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本周 3 杯</div>
+      <div class="row"><span>Old Fashioned</span><b>8/2</b></div>
+      <div class="row"><span>Negroni</span><b>8/1</b></div>
+      <div class="row"><span>Gin Tonic</span><b>7/31</b></div>
+      <div class="note">周六要不要试个新配方？</div>
+    </div>
+  </section>
+
+  <section class="page" id="page-garden">
+    <div class="page-head"><h2>花园</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">我的花园</div>
+      <div>
+        <span class="tag hl">连续 12 天</span>
+        <span class="tag">记账 12 天</span>
+        <span class="tag">训练 8 次</span>
+        <span class="tag">调酒 3 杯</span>
+      </div>
+      <div class="note">坚持记录的每一天，都会让花园里多长一点新芽。</div>
+    </div>
+  </section>
+
+  <footer>我的房间 · 入口版 v3</footer>
+</div>
+
+<script>
+// ===== 插件清单：加一个功能 = 在数组里加一项 + 一个页面 section =====
+const PLUGINS = [
+  { id: "ledger",  name: "记账", icon: "../../Asset/openmoji/moneybag.svg",     desc: "本月 ¥2,340" },
+  { id: "fitness", name: "健身", icon: "../../Asset/openmoji/weightlifter.svg", desc: "本周 3/5 练" },
+  { id: "bar",     name: "酒柜", icon: "../../Asset/openmoji/cocktail.svg",     desc: "本周 3 杯" },
+  { id: "garden",  name: "花园", icon: "../../Asset/openmoji/seedling.svg",     desc: "持续 12 天" },
+];
+
+const home = document.getElementById("home");
+const tiles = document.getElementById("tiles");
+
+tiles.innerHTML = PLUGINS.map(p => `
+  <div class="tile" onclick="openPage('${p.id}')">
+    <div class="ic"><img class="ico" src="${p.icon}" alt="${p.name}"></div>
+    <div class="t-name">${p.name}</div>
+    <div class="t-desc">${p.desc}</div>
+  </div>`).join("");
+
+function openPage(id) {
+  home.style.display = "none";
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  document.getElementById("page-" + id).classList.add("active");
+}
+
+function goHome() {
+  document.querySelectorAll(".page").forEach(s => s.classList.remove("active"));
+  home.style.display = "block";
+}
+</script>
+</body>
+</html>

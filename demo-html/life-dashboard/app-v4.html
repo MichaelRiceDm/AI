@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的房间 · 排布模式</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root { --ink:#1c2430; --gray:#8a93a3; --paper:#f4f7fb; --card:rgba(255,255,255,.85); --gap:20px; }
+  body { background:var(--paper); color:var(--ink); font-family:"PingFang SC","Microsoft YaHei",sans-serif; min-height:100vh; overflow-x:hidden; }
+  img.ico { width:100%; height:100%; object-fit:contain; }
+  .bg { position:fixed; inset:0; z-index:-1; pointer-events:none;
+    background:radial-gradient(circle at 10% 14%, rgba(96,165,215,.14) 0 90px, transparent 92px),
+      radial-gradient(circle at 88% 10%, rgba(140,110,200,.12) 0 110px, transparent 112px),
+      radial-gradient(circle at 92% 74%, rgba(220,150,90,.09) 0 80px, transparent 82px),
+      linear-gradient(180deg, #f6f9fc, #edf2f8); }
+  .wrap { max-width:980px; margin:0 auto; padding:32px 24px 56px; }
+
+  header { margin-bottom:24px; }
+  .hello h1 { font-size:28px; font-weight:800; }
+  .hello .sub { margin-top:5px; font-size:12px; color:var(--gray); letter-spacing:2px; }
+  .modes { display:flex; gap:8px; margin-top:20px; flex-wrap:wrap; }
+  .mode-btn {
+    border:1.5px solid var(--ink); background:transparent; color:var(--ink);
+    font-size:12.5px; padding:8px 16px; border-radius:999px; cursor:pointer; transition:all .15s;
+  }
+  .mode-btn:hover { background:rgba(28,36,48,.06); }
+  .mode-btn.active { background:var(--ink); color:#fff; }
+
+  /* ===== 卡片本体 ===== */
+  .tile {
+    position:relative; background:var(--card); border:1px solid rgba(28,36,48,.08);
+    border-radius:26px; box-shadow:0 8px 22px rgba(40,60,90,.07);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px;
+    cursor:pointer; transition:transform .18s ease, box-shadow .18s ease;
+    backdrop-filter:blur(4px); overflow:hidden;
+  }
+  .tile:hover { transform:translateY(-4px); box-shadow:0 16px 34px rgba(40,60,90,.13); }
+  .tile .ic { width:44px; height:44px; }
+  .tile .t-name { font-size:14px; font-weight:700; }
+  .tile .t-desc { font-size:11px; color:var(--gray); }
+
+  /* 模式容器 */
+  .mode { display:none; }
+  .mode.active { display:block; }
+
+  /* ① 规格排布：等间距网格 */
+  #mode-grid .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(158px, 1fr)); gap:var(--gap); }
+  #mode-grid .tile { height:158px; }
+
+  /* ⑤ 滑动型：焦点放大 + 两侧渐隐 */
+  #mode-slide .tiles {
+    display:flex; overflow-x:auto; gap:26px; padding:26px 8%;
+    scroll-snap-type:x mandatory; scrollbar-width:none;
+    -webkit-mask-image:linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+    mask-image:linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
+  }
+  #mode-slide .tiles::-webkit-scrollbar { display:none; }
+  #mode-slide .tile {
+    flex:0 0 230px; height:280px; scroll-snap-align:center; transform-origin:center;
+    transition:transform .18s ease, opacity .18s ease;
+  }
+
+  .page { display:none; }
+  .page.active { display:block; animation:fadeIn .22s ease; }
+  @keyframes fadeIn { from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none} }
+  .page-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; }
+  .page-head h2 { font-size:22px; font-weight:800; }
+  .btn { border:1.5px solid var(--ink); background:transparent; color:var(--ink); font-size:12.5px; padding:8px 16px; border-radius:999px; cursor:pointer; }
+  .btn:hover { background:var(--ink); color:#fff; }
+  footer { margin-top:44px; font-size:11px; letter-spacing:2px; color:var(--gray); text-align:center; text-transform:uppercase; }
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="wrap">
+  <header>
+    <div class="hello">
+      <h1>你好，Michael</h1>
+      <div class="sub" id="dateLine"></div>
+    </div>
+    <div class="modes">
+      <button class="mode-btn active" data-mode="grid">规格排布</button>
+      <button class="mode-btn" data-mode="slide">滑动</button>
+    </div>
+  </header>
+
+  <!-- 五种模式容器 -->
+  <section class="mode active" id="mode-grid"><div class="tiles"></div></section>
+  <section class="mode" id="mode-slide"><div class="tiles"></div></section>
+
+  <footer>我的房间 · 排布模式 &nbsp;|&nbsp; <a href="../../ai-game-showcase/index.html">20 种风格</a></footer>
+</div>
+
+<script>
+const PLUGINS = [
+  { id:"ledger",  name:"记账",     icon:"../../Asset/openmoji/moneybag.svg",     desc:"本月 ¥2,340" },
+  { id:"fitness", name:"健身",     icon:"../../Asset/openmoji/weightlifter.svg", desc:"本周 3/5 练" },
+  { id:"bar",     name:"酒柜",     icon:"../../Asset/openmoji/cocktail.svg",     desc:"本周 3 杯" },
+  { id:"garden",  name:"花园",     icon:"../../Asset/openmoji/seedling.svg",     desc:"连续 12 天" },
+  { id:"game",    name:"独立游戏", icon:"../../Asset/openmoji/videogame.svg",    desc:"原型 70%" },
+  { id:"weather", name:"天气",     icon:"../../Asset/openmoji/sun.svg",          desc:"上海 26° 多云" },
+];
+const tileHTML = p => `
+  <div class="tile" data-id="${p.id}">
+    <div class="ic"><img class="ico" src="${p.icon}" alt="${p.name}"></div>
+    <div class="t-name">${p.name}</div>
+    <div class="t-desc">${p.desc}</div>
+  </div>`;
+
+// 渲染五种模式
+document.querySelector("#mode-grid .tiles").innerHTML = PLUGINS.map(tileHTML).join("");
+document.querySelector("#mode-slide .tiles").innerHTML = PLUGINS.map(tileHTML).join("");
+
+// 滑动型：焦点放大 + 两侧缩小
+const slideTiles = document.querySelector("#mode-slide .tiles");
+function focusSlide() {
+  const mid = slideTiles.scrollLeft + slideTiles.clientWidth / 2;
+  slideTiles.querySelectorAll(".tile").forEach(t => {
+    const c = t.offsetLeft + t.offsetWidth / 2;
+    const dist = Math.abs(c - mid);
+    const max = slideTiles.clientWidth;
+    const scale = 1 + Math.max(0, 1 - dist / (max * 0.5)) * 0.24;
+    t.style.transform = `scale(${scale})`;
+    t.style.opacity = Math.max(.35, 1 - dist / (max * 0.62));
+  });
+}
+slideTiles.addEventListener("scroll", focusSlide);
+requestAnimationFrame(focusSlide);
+
+// 模式切换
+document.querySelectorAll(".mode-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".mode").forEach(m => m.classList.remove("active"));
+    document.getElementById("mode-" + btn.dataset.mode).classList.add("active");
+    if (btn.dataset.mode === "slide") requestAnimationFrame(focusSlide);
+  });
+});
+
+// 日期
+const now = new Date();
+const week = ["日","一","二","三","四","五","六"][now.getDay()];
+document.getElementById("dateLine").textContent = `${now.getMonth()+1}月${now.getDate()}日 · 周${week}`;
+</script>
+</body>
+</html>

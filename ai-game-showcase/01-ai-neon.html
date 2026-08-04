@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>霓虹矩阵 · AI×游戏</title>
+<style>
+  :root { --np:#ff2bd6; --nc:#00f0ff; --bg:#07030f; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:radial-gradient(900px 500px at 20% -10%, rgba(255,43,214,.16), transparent 55%), radial-gradient(800px 500px at 90% 0%, rgba(0,240,255,.12), transparent 55%), var(--bg); color:#e8f6ff; font-family:"Microsoft YaHei",sans-serif; min-height:100vh; overflow-x:hidden; }
+  body::after { content:""; position:fixed; inset:0; pointer-events:none; z-index:99; background:repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); mix-blend-mode:multiply; }
+  .cyber-grid { position:fixed; inset:0; z-index:0; opacity:.5; pointer-events:none; background-image:linear-gradient(rgba(0,240,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(0,240,255,.07) 1px, transparent 1px); background-size:44px 44px; mask-image:radial-gradient(ellipse at center, black 30%, transparent 75%); -webkit-mask-image:radial-gradient(ellipse at center, black 30%, transparent 75%); }
+  .wrap { position:relative; z-index:1; max-width:1080px; margin:0 auto; padding:46px 22px 80px; }
+  header { text-align:center; margin-bottom:34px; }
+  .glitch { font-size:48px; font-weight:900; letter-spacing:6px; color:#fff; position:relative; text-shadow:0 0 18px rgba(0,240,255,.8), 0 0 42px rgba(255,43,214,.55); animation:flick 4s infinite; }
+  .glitch::before,.glitch::after { content:attr(data-text); position:absolute; inset:0; overflow:hidden; }
+  .glitch::before { color:var(--nc); animation:g1 2.4s infinite linear alternate-reverse; clip-path:inset(0 0 55% 0); }
+  .glitch::after { color:var(--np); animation:g2 3.1s infinite linear alternate-reverse; clip-path:inset(55% 0 0 0); }
+  @keyframes g1 { 0%{transform:translate(-3px,-2px)} 30%{transform:translate(2px,1px)} 60%{transform:translate(-2px,2px)} 100%{transform:translate(3px,-1px)} }
+  @keyframes g2 { 0%{transform:translate(3px,2px)} 40%{transform:translate(-2px,-1px)} 70%{transform:translate(2px,-2px)} 100%{transform:translate(-3px,1px)} }
+  @keyframes flick { 0%,100%{opacity:1} 92%{opacity:1} 93%{opacity:.65} 94%{opacity:1} 97%{opacity:.8} }
+  .tabs { display:flex; justify-content:center; gap:10px; margin-top:26px; flex-wrap:wrap; }
+  .tab { background:rgba(0,240,255,.05); border:1px solid rgba(0,240,255,.35); color:#9fe9f5; padding:9px 20px; font-size:13px; letter-spacing:2px; cursor:pointer; font-family:Consolas,monospace; transition:all .15s ease; border-radius:2px; }
+  .tab:hover { box-shadow:0 0 16px rgba(0,240,255,.35); color:#fff; }
+  .tab.active { background:var(--nc); color:#03121a; font-weight:700; box-shadow:0 0 20px rgba(0,240,255,.7); }
+  .status { margin-top:16px; display:flex; justify-content:center; gap:24px; font-size:12px; font-family:Consolas,monospace; color:#7fe6ff; flex-wrap:wrap; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--nc); box-shadow:0 0 10px var(--nc); margin-right:6px; animation:blink 1.2s infinite; }
+  @keyframes blink { 50%{opacity:.25} }
+  .feed-head { display:flex; justify-content:space-between; align-items:center; margin:0 2px 18px; padding-bottom:10px; border-bottom:1px solid rgba(0,240,255,.25); }
+  .feed-head .cat-label { font-family:Consolas,monospace; font-size:14px; letter-spacing:3px; color:var(--nc); }
+  .feed-head .cat-label::before { content:"// "; color:var(--np); }
+  .live-badge { font-size:11px; font-family:Consolas,monospace; color:#03121a; background:var(--nc); padding:3px 10px; box-shadow:0 0 12px rgba(0,240,255,.6); }
+  .list { display:flex; flex-direction:column; gap:18px; }
+  .item { position:relative; padding:22px 24px 18px 28px; border-radius:4px; background:linear-gradient(135deg, rgba(255,43,214,.06), rgba(0,240,255,.05)); border:1px solid rgba(0,240,255,.22); box-shadow:0 0 0 1px rgba(255,43,214,.08), 0 0 26px rgba(0,240,255,.08) inset; transition:transform .18s ease, box-shadow .18s ease; }
+  .item::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:linear-gradient(180deg, var(--nc), var(--np)); box-shadow:0 0 14px var(--nc); }
+  .item:hover { transform:translateX(6px); box-shadow:0 0 34px rgba(0,240,255,.18) inset, 0 0 30px rgba(255,43,214,.12); }
+  .item h2 { font-size:17px; font-weight:700; color:#f0fbff; }
+  .item h2::before { content:"▸ "; color:var(--np); }
+  .item p { margin-top:8px; font-size:13px; line-height:1.75; color:#a9c3d2; }
+  .item .meta { margin-top:11px; display:flex; gap:16px; font-size:11.5px; font-family:Consolas,monospace; color:#6fd6e8; }
+  .item .meta .src { color:var(--np); border:1px solid rgba(255,43,214,.4); padding:1px 8px; border-radius:2px; }
+  footer { margin-top:48px; text-align:center; font-size:12px; color:#5a7280; font-family:Consolas,monospace; }
+  footer a { color:#7fe6ff; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="cyber-grid"></div>
+<div class="wrap">
+  <header>
+    <h1 class="glitch" data-text="NEON MATRIX">NEON MATRIX</h1>
+    <nav class="tabs">
+      <button class="tab active" data-cat="ai">AI 资讯</button>
+      <button class="tab" data-cat="game">游戏资讯</button>
+      <button class="tab" data-cat="idea">游戏创意</button>
+      <button class="tab" data-cat="news">综合资讯</button>
+    </nav>
+    <div class="status"><span><span class="dot"></span>SYSTEM ONLINE</span><span id="liveLabel">SOURCE: BUILT-IN</span></div>
+  </header>
+  <div class="feed-head"><span class="cat-label" id="catLabel">AI 资讯</span><span class="live-badge" id="liveBadge">● 内置数据</span></div>
+  <div class="list" id="feed"></div>
+  <footer>NEON MATRIX · 风格 01 / 20 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+</div>
+<script>
+const DATA = {
+  ai: [
+    { t:"国产大模型集体降价，推理成本一年降九成", d:"API 价格大幅下调，长文本与多模态调用门槛降低，中小开发者迎来接入窗口期。", s:"36氪", tm:"08-04" },
+    { t:"开源新模型挑战闭源霸主，评测榜单重新洗牌", d:"社区权重模型在代码与推理基准上追平商用旗舰。", s:"机器之心", tm:"08-04" },
+    { t:"多模态模型看懂视频，AI 剪辑进入人人时代", d:"新一代模型可直接理解长视频语义，自动生成剪辑脚本与分镜。", s:"量子位", tm:"08-03" },
+    { t:"智能体（Agent）爆火，企业开始部署 AI 员工", d:"从客服到数据分析，Agent 开始独立完成端到端任务。", s:"少数派", tm:"08-03" },
+    { t:"端侧小模型崛起，手机也能离线跑大模型", d:"量化与蒸馏技术让 70 亿参数模型跑进手机芯片。", s:"IT之家", tm:"08-03" },
+  ],
+  game: [
+    { t:"国产独立游戏惊艳海外，Steam 新品节口碑爆棚", d:"多款国产独立游戏登上海外热销榜，玩家评价集中出现「惊喜」。", s:"机核", tm:"08-04" },
+    { t:"开放世界新作公布，无缝地图号称比前作大三倍", d:"开发商放出 12 分钟实机演示，无缝载入成为亮点。", s:"游研社", tm:"08-04" },
+    { t:"云游戏进入成熟期，手机畅玩 3A 不再是梦", d:"新平台把延迟压进 30ms 以内，订阅制成为主流。", s:"3DM", tm:"08-03" },
+    { t:"电竞世界杯落幕，中国战队捧杯", d:"决赛上演让二追三惊天逆转，五局拉满后捧杯。", s:"电竞头条", tm:"08-03" },
+    { t:"游戏引擎更新换代，开发者迎来新工具", d:"新版本强化多线程烘焙与 AI 寻路。", s:"IGN", tm:"08-02" },
+  ],
+  idea: [
+    { t:"脑洞：把整座城市变成游戏棋盘", d:"城市街道即棋盘，真实导航数据驱动回合制冒险。", s:"创意工坊", tm:"08-04" },
+    { t:"创意原型：用声音驱动的地牢探索", d:"盲人玩家也能玩的地牢，回声定位成为核心机制。", s:"IndieCade", tm:"08-04" },
+    { t:"独立开发者的 48 小时游戏 Jam 作品", d:"一觉醒来，世界只剩下声音——48 小时极限创作。", s:"Ludum Dare", tm:"08-03" },
+    { t:"程序化生成地图，每次开局都是新世界", d:"种子算法让每局地图独一无二，探索欲拉满。", s:"GDC 笔记", tm:"08-03" },
+    { t:"把诗词做成解谜游戏，传统文化也能好玩", d:"平仄、意象、对仗化作关卡机关。", s:"独立游戏志", tm:"08-02" },
+  ],
+  news: [
+    { t:"全球开发者大会开幕，新技术集中亮相", d:"多款新工具与平台发布，开发者生态迎来更新。", s:"科技日报", tm:"08-04" },
+    { t:"开源社区年度报告发布，贡献者数量创新高", d:"全球开源项目协作规模持续扩大。", s:"开源中国", tm:"08-04" },
+    { t:"跨次元演唱会：虚拟偶像登上万人舞台", d:"全息投影与实时动捕技术让虚拟艺人真实可感。", s:"文娱前线", tm:"08-03" },
+    { t:"智能家居新标准落地，设备互联不再混乱", d:"跨品牌设备终于能说同一种语言。", s:"智东西", tm:"08-03" },
+    { t:"本周科技圈大事记：一图速览", d:"一周要闻浓缩盘点。", s:"极客公园", tm:"08-02" },
+  ],
+};
+const CAT_CN = { ai:"AI 资讯", game:"游戏资讯", idea:"游戏创意", news:"综合资讯" };
+let current = "ai", live = false;
+const feedEl = document.getElementById("feed");
+const catLabel = document.getElementById("catLabel");
+const liveBadge = document.getElementById("liveBadge");
+const liveLabel = document.getElementById("liveLabel");
+
+function render(items, key){
+  catLabel.textContent = CAT_CN[key];
+  feedEl.innerHTML = items.map((it,i) => `
+    <article class="item">
+      <h2>${e(it.t)}</h2>
+      <p>${e(it.d || it.desc || "")}</p>
+      <div class="meta"><span class="src">${e(it.s || it.source || "FEED")}</span><span>${e(it.tm || it.date || "")}</span></div>
+    </article>`).join("");
+  if (live) { liveBadge.textContent = "● LIVE 实时抓取"; liveLabel.textContent = "SOURCE: LIVE RSS"; }
+}
+function e(s){ return String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load(key){
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/feed?cat=" + key, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) { const d = await r.json(); if (d.items && d.items.length) { live = true; return d.items.map(it => ({ t: it.title, d: it.desc, s: it.source, tm: it.date })); } }
+    } catch (e) {}
+  }
+  return DATA[key];
+}
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", async () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    current = tab.dataset.cat;
+    render(await load(current), current);
+  });
+});
+(async () => { render(await load("ai"), "ai"); })();
+</script>
+</body>
+</html>

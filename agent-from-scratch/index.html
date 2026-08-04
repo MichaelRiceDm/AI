@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="从零构建 AI Agent：手写极简内核，长出你自己的 Agent 框架。纯静态离线教程，四篇 13 章。">
+  <title>从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架</title>
+  <link rel="stylesheet" href="./assets/css/style.css">
+</head>
+<body class="home" data-root="./">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="topbar">
+    <a class="brand" href="./index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <main class="layout">
+    <div class="content" id="main">
+
+      <section class="hero">
+        <p class="hero-kicker">miniharness · v0.0 → v1.0</p>
+        <h1>从零构建 AI Agent</h1>
+        <p class="hero-sub">手写极简内核，长出你自己的 Agent 框架。<br>
+          不用任何现成框架，四篇 13 章，每章一个完整可运行的代码快照。</p>
+
+        <div class="hero-diagram">
+          <svg viewBox="0 0 560 190" role="img" aria-label="Agent = Model + Harness 结构示意图">
+            <text class="diagram-text" x="65" y="97" text-anchor="middle"
+                  font-size="20" font-weight="700">Agent</text>
+            <text class="diagram-text-dim" x="122" y="97" text-anchor="middle" font-size="20">=</text>
+
+            <rect class="diagram-box" x="150" y="55" width="130" height="76" rx="12"
+                  stroke-width="1.5"/>
+            <text class="diagram-text" x="215" y="90" text-anchor="middle"
+                  font-size="16" font-weight="600">Model</text>
+            <text class="diagram-text-dim" x="215" y="112" text-anchor="middle" font-size="11">可替换的大模型</text>
+
+            <text class="diagram-text-dim" x="305" y="97" text-anchor="middle" font-size="20">+</text>
+
+            <rect class="diagram-box-accent" x="330" y="35" width="215" height="116" rx="12"
+                  stroke-width="1.5"/>
+            <text class="diagram-text" x="437" y="68" text-anchor="middle"
+                  font-size="16" font-weight="700">Harness</text>
+            <text class="diagram-text-dim" x="437" y="92" text-anchor="middle" font-size="11">agent loop · 工具 · 上下文</text>
+            <text class="diagram-text-dim" x="437" y="110" text-anchor="middle" font-size="11">权限 · Subagent · MCP</text>
+            <text class="diagram-text-accent" x="437" y="134" text-anchor="middle"
+                  font-size="11" font-weight="600">← 本课程的教学重点</text>
+
+            <text class="diagram-text-dim" x="280" y="176" text-anchor="middle" font-size="11">你要手写的正是那个
+              Harness —— 所以它叫 miniharness</text>
+          </svg>
+        </div>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" data-continue hidden href="./chapters/ch00-intro.html">开始学习</a>
+          <a class="btn" href="./chapters/ch00-intro.html">课程导论：我适合这门课吗？</a>
+        </div>
+      </section>
+
+      <section class="home-progress" aria-label="学习进度">
+        <div class="progress">
+          <div class="progress-bar" data-progress-bar></div>
+        </div>
+        <p class="progress-label" data-progress-label>学习进度：已学 0 / 13 章</p>
+      </section>
+
+      <div data-chapter-cards><!-- 四篇 13 章卡片由 assets/js/main.js 按章节配置生成 --></div>
+
+      <section class="part-section" aria-label="参考资料">
+        <h2 class="part-title">参考资料</h2>
+        <p class="part-desc">随课交付的四个查阅页，不计入章节进度：术语速查、常见问题、各章延伸阅读汇总、毕业项目展示。</p>
+        <div data-resource-cards><!-- 四页入口卡片由 assets/js/main.js 生成 --></div>
+      </section>
+
+      <footer class="site-footer">
+        <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        <p>纯静态站点 · 零构建 · 零外部依赖 · 双击即可离线学习</p>
+      </footer>
+
+    </div>
+  </main>
+
+  <script src="./assets/js/main.js"></script>
+  <script src="./assets/js/assistant.js"></script>
+</body>
+</html>

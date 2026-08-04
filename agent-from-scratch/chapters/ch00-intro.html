@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ch00 导论：Agent = Model + Harness · 从零构建 AI Agent</title>
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body data-root="../" data-chapter="ch00-intro" class="has-toc">
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ===== 顶栏（勿改结构） ===== -->
+  <header class="topbar">
+    <button type="button" class="nav-toggle" aria-label="打开章节导航" aria-expanded="false"><span></span></button>
+    <a class="brand" href="../index.html"><span class="brand-mark">&gt;_</span>从零构建 AI Agent</a>
+    <div class="topbar-spacer"></div>
+    <button type="button" class="theme-toggle" aria-label="切换深浅色主题" title="切换深浅色主题">
+      <span class="icon-moon">☾</span><span class="icon-sun">☀</span>
+    </button>
+  </header>
+
+  <!-- ===== 左侧章节导航 + 移动端遮罩（空容器，JS 生成） ===== -->
+  <nav class="sidebar" data-sidebar aria-label="章节导航"></nav>
+  <div class="backdrop"></div>
+
+  <main class="layout">
+    <div class="content" id="main">
+      <article class="content-inner">
+
+        <!-- ===== 章头 ===== -->
+        <header class="chapter-header">
+          <p class="chapter-eyebrow">基础篇 · ch00 · 课程导论</p>
+          <h1>导论：Agent = Model + Harness</h1>
+          <p class="chapter-meta">本章产出：一套认知框架 + 一个就绪的开发环境（本章无代码快照）</p>
+        </header>
+
+        <p>欢迎来到《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》。这门课不教你调用某个现成框架的 API，而是带你从第一行代码开始，亲手写出一个真正能在终端里干活的 Agent 框架——<strong>miniharness</strong>。在动手之前，本章先回答三个问题：这门课到底教什么？你适不适合学？环境怎么准备？</p>
+
+        <h2 id="sec-goal">1. 本章目标</h2>
+        <p>一句话：读完本章，你能用自己的话解释「Agent = Model + Harness」这条贯穿全课的公式，判断这门课是否适合自己，并把开发环境准备就绪。</p>
+        <p>验收标准：</p>
+        <ul>
+          <li>能说清 Model 和 Harness 各自负责什么，以及为什么「模型只会输出文本，一切执行都在 Harness 手里」；</li>
+          <li>知道课程四篇 13 章的路线图，以及最终成品 miniharness 的形态；</li>
+          <li>Node.js 20+ 安装就绪，拿到至少一个平台的 API key，并成功发出第一个 chat 请求。</li>
+        </ul>
+        <div class="callout callout-info">
+          <p class="callout-title">本章是全课唯一的「零代码」章</p>
+          <p>ch00 没有代码快照。从第 01 章起，每一章都会产出一个<strong>完整可运行的代码快照</strong>（<code>code/chNN-vX.X/</code>），教程里的代码块与快照源码逐字一致——你在页面上读到的代码，就是你在本机跑起来的代码。</p>
+        </div>
+
+        <h2 id="sec-concept">2. 概念与原理</h2>
+
+        <h3>2.1 什么是 AI Agent</h3>
+        <p>先给一个工作定义：<strong>AI Agent 是一种能自主使用工具、经过多个步骤完成任务的 LLM 应用</strong>。LLM（Large Language Model，大语言模型）是驱动它的引擎——一个接收文本、输出文本的模型服务，按 token 计费（token 是模型切分文本的最小单位，一个汉字通常对应 1~2 个 token）。模型单次请求能接收的 token 总量有上限，这个上限称为<strong>上下文窗口</strong>（context window），当前主流模型通常是几十万 token 的量级。</p>
+        <p>普通的聊天应用是「一问一答」：你提问，模型回答，结束。Agent 不同——你交给它一个<em>任务</em>（例如「把这个项目里失败的测试修好」），它会自己决定先读哪个文件、执行什么命令、根据结果调整下一步，循环往复直到任务完成。从「回答问题」到「完成任务」，中间隔着的那套工程机制，就是本课的主角。</p>
+
+        <h3>2.2 Agent = Model + Harness</h3>
+        <p>这条公式是全课的理论地基。<strong>Model</strong> 是可替换的大语言模型——Claude、DeepSeek、GLM、Qwen 都可以。<strong>Harness</strong> 一词本义是「马具、挽具」，引申为「驾驭装置」：如果说模型是一匹有力气但没有手脚的马，Harness 就是把马力变成拉力的那整套装备——agent loop（循环）、工具系统、上下文管理、权限控制、扩展与编排。</p>
+        <svg viewBox="0 0 800 390" role="img" aria-label="Agent = Model + Harness 架构图：用户与 Harness 对话，Harness 与 Model 之间只交换文本，一切真实执行由 Harness 作用于本地世界">
+          <!-- 用户 -->
+          <rect class="diagram-box" x="20" y="100" width="110" height="56" rx="10"/>
+          <text class="diagram-text" x="75" y="133" text-anchor="middle" font-size="14">用户</text>
+          <!-- 用户 <-> Harness -->
+          <line class="diagram-line" x1="130" y1="114" x2="190" y2="114"/>
+          <polyline class="diagram-line" points="182,109 190,114 182,119" fill="none"/>
+          <text class="diagram-text-dim" x="160" y="104" text-anchor="middle" font-size="11">任务</text>
+          <line class="diagram-line" x1="190" y1="142" x2="130" y2="142"/>
+          <polyline class="diagram-line" points="138,137 130,142 138,147" fill="none"/>
+          <text class="diagram-text-dim" x="160" y="160" text-anchor="middle" font-size="11">结果</text>
+          <!-- Harness 外框 -->
+          <rect class="diagram-box-accent" x="190" y="24" width="290" height="280" rx="12"/>
+          <text class="diagram-text-accent" x="335" y="52" text-anchor="middle" font-size="14">Harness（工程核心，本课手写）</text>
+          <rect class="diagram-box" x="210" y="70" width="125" height="40" rx="8"/>
+          <text class="diagram-text" x="272" y="95" text-anchor="middle" font-size="12">agent loop</text>
+          <rect class="diagram-box" x="345" y="70" width="125" height="40" rx="8"/>
+          <text class="diagram-text" x="407" y="95" text-anchor="middle" font-size="12">工具系统</text>
+          <rect class="diagram-box" x="210" y="122" width="125" height="40" rx="8"/>
+          <text class="diagram-text" x="272" y="147" text-anchor="middle" font-size="12">上下文管理</text>
+          <rect class="diagram-box" x="345" y="122" width="125" height="40" rx="8"/>
+          <text class="diagram-text" x="407" y="147" text-anchor="middle" font-size="12">权限控制</text>
+          <rect class="diagram-box" x="210" y="174" width="260" height="40" rx="8"/>
+          <text class="diagram-text" x="340" y="199" text-anchor="middle" font-size="12">扩展 API 与编排</text>
+          <text class="diagram-text-dim" x="335" y="248" text-anchor="middle" font-size="12">解析 tool_use → 执行 → 回填 → 再决策</text>
+          <text class="diagram-text-dim" x="335" y="270" text-anchor="middle" font-size="12">一切执行与状态都发生在这里</text>
+          <!-- Harness <-> Model -->
+          <line class="diagram-line" x1="480" y1="110" x2="610" y2="110"/>
+          <polyline class="diagram-line" points="602,105 610,110 602,115" fill="none"/>
+          <text class="diagram-text-dim" x="545" y="98" text-anchor="middle" font-size="11">messages（文本）</text>
+          <line class="diagram-line" x1="610" y1="170" x2="480" y2="170"/>
+          <polyline class="diagram-line" points="488,165 480,170 488,175" fill="none"/>
+          <text class="diagram-text-dim" x="545" y="196" text-anchor="middle" font-size="11">回复 / tool_use 请求</text>
+          <text class="diagram-text-dim" x="545" y="212" text-anchor="middle" font-size="11">（同样只是文本）</text>
+          <!-- Model -->
+          <rect class="diagram-box" x="610" y="100" width="160" height="88" rx="10"/>
+          <text class="diagram-text" x="690" y="138" text-anchor="middle" font-size="16">Model</text>
+          <text class="diagram-text-dim" x="690" y="162" text-anchor="middle" font-size="12">可替换的大模型</text>
+          <text class="diagram-text-dim" x="690" y="216" text-anchor="middle" font-size="11">Claude / DeepSeek / GLM / Qwen</text>
+          <!-- Harness -> 本地世界 -->
+          <line class="diagram-line" x1="335" y1="304" x2="335" y2="330"/>
+          <polyline class="diagram-line" points="330,322 335,330 340,322" fill="none"/>
+          <text class="diagram-text-dim" x="352" y="322" text-anchor="start" font-size="11">真正的执行发生在这里</text>
+          <rect class="diagram-box" x="190" y="330" width="290" height="44" rx="10"/>
+          <text class="diagram-text" x="335" y="357" text-anchor="middle" font-size="12">本地世界：文件系统 · 命令行 · 网络</text>
+        </svg>
+        <p>两边的职责边界可以用一张表说清：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>这件事谁负责？</th><th>Model</th><th>Harness</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>决定「下一步该做什么」</td><td>✔（在 Harness 递来的上下文里做决策）</td><td></td></tr>
+              <tr><td>生成自然语言回复与 tool_use 请求</td><td>✔</td><td></td></tr>
+              <tr><td>真正执行工具：读文件、跑命令、发请求</td><td></td><td>✔</td></tr>
+              <tr><td>维护对话历史，控制上下文窗口</td><td></td><td>✔</td></tr>
+              <tr><td>权限确认与安全兜底</td><td></td><td>✔</td></tr>
+              <tr><td>循环控制：何时继续、何时收工</td><td></td><td>✔</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>为什么这个划分值得用一整门课来讲？因为两边的<em>工程属性</em>完全不同：模型是租来的，一年换三代，能力越来越强、价格越来越低——它是可替换的商品；而 Harness 是你亲手搭建、逐步积累的工程资产，它的架构十年不过时。押注在 Harness 上，模型每次升级都是你的免费红利。</p>
+
+        <h3>2.3 关键认知：模型只会输出文本</h3>
+        <p>这是新手最容易误解的一点，务必在第 0 章就扳正：<strong>模型没有手脚。它不能读你的文件、不能执行命令、不能访问网络——它唯一能做的事情是输出文本。</strong></p>
+        <p>那 Agent 是怎么「干活」的？靠一种叫 <strong>tool use（工具调用）</strong>的协议：调用方先告诉模型「你有哪些工具可用」（工具名、用途、参数格式），模型在需要时不直接执行任何东西，而是在回复里输出一段<em>结构化文本</em>——「我想调用某工具，参数是什么」。下面是一段示意（非本课真实代码，协议细节第 01 章完整拆解）：</p>
+        <figure class="code-block" data-lang="json">
+          <figcaption class="code-head">
+            <span class="code-file">模型的一次回复（示意）</span>
+            <span class="code-lang">json</span>
+          </figcaption>
+          <pre><code>{
+  "role": "assistant",
+  "content": [
+    { "type": "text", "text": "我需要先看看这个文件的内容。" },
+    {
+      "type": "tool_use",
+      "id": "toolu_01A2B3C4",
+      "name": "read_file",
+      "input": { "path": "src/agent.ts" }
+    }
+  ]
+}</code></pre>
+        </figure>
+        <div class="callout callout-info">
+          <p>以上只是示意结构，真实响应还有更多字段；其中 <code>id</code> 是这次工具调用的唯一标识，Harness 回传执行结果时要靠它与调用配对（第 01 章详解）。</p>
+        </div>
+        <p>注意：这段 <code>tool_use</code> 只是模型的<em>提议</em>。接下来发生的一切——解析这个请求、判断是否放行、真正去读文件、把文件内容包装成新消息发回给模型——全部由 Harness 完成。模型提议，Harness 执行；模型思考，Harness 落地。理解了这一点，你就理解了 Agent 的全部魔法：<strong>所谓 Agent，就是「模型的文本输出」和「真实世界」之间的那层翻译与执行机构。</strong></p>
+
+        <h3>2.4 现实例子：Claude Code</h3>
+        <p>用一个你可能用过的产品验证这套认知：Anthropic 的终端编程助手 Claude Code。当你对它说「修复这个 bug」，背后发生的是——</p>
+        <ul>
+          <li>Claude Code（Harness）把你的指令、相关代码、可用工具清单打包成 messages 发给模型；</li>
+          <li>模型回复文本，其中可能带一个 tool_use 请求：「我想运行 <code>npm test</code>」；</li>
+          <li>Claude Code 解析请求、按权限策略询问你是否允许、真正执行命令，再把输出回填给模型；</li>
+          <li>如此循环，直到模型不再请求工具，任务完成。</li>
+        </ul>
+        <p>Claude Code 里那些让它「好用」的能力——项目记忆（CLAUDE.md）、上下文自动压缩、权限确认、subagent、MCP 集成——没有一样长在模型里，全部是 Harness 的工程。这也解释了课程副标题：你要写的不是一个模型（写不了，也不必写），而是一个 Harness——所以框架取名 <strong>miniharness</strong>。学完本课，你能说出 Claude Code 的每个特性对应你自己框架里的哪个模块。</p>
+
+        <h2 id="sec-design">3. 设计思路</h2>
+
+        <h3>3.1 为什么手写，而不用 LangChain</h3>
+        <p>市面上有不少现成的 Agent 框架（LangChain、LlamaIndex 等），为什么这门课坚持全程手写？四个理由：</p>
+        <ul>
+          <li><strong>学习目标是理解机制，而框架把机制藏进了黑盒。</strong>用 LangChain 三行代码就能跑起一个 Agent——但 agent loop 在哪、消息怎么流转、工具结果如何回填，你全都看不见。跑起来了，却什么都没学到。</li>
+          <li><strong>Harness 的核心其实很小。</strong>一个能干活的 agent loop 只要几十行，miniharness 完整内核 821 行 TypeScript（剔除注释与空行后约 550 行实际代码）。「手写太难」是被框架的体积吓出来的错觉。</li>
+          <li><strong>不理解循环，就没有调试能力。</strong>Agent 出问题的方式很别致：卡住不动、疯狂空转、烧掉大量 token 却不干正事。这些问题在框架的抽象层上无从排查，在自己写的 100 行循环里一眼看穿。</li>
+          <li><strong>业界的一线实践也是这么做的。</strong>Claude Code、pi 等真实可用的 Agent 都是直接在模型 API 上手写 Harness；Anthropic 的工程博客《Building Effective Agents》同样建议：从直接调用 API 开始，只在确有必要时才引入抽象。</li>
+        </ul>
+        <p>公平地说，LangChain 这类框架自有其价值——快速拼装原型、大量现成集成。本课的立场不是「框架无用」，而是「先懂原理，再用框架」：学完本课再看任何框架，你都能一眼认出每个抽象背后是什么。</p>
+
+        <h3>3.2 为什么是「极简内核 + 高扩展」</h3>
+        <p>确定手写之后，还有一个架构选择题：把所有能力都写进一个大而全的框架，还是做一个微内核、其余一切皆插件？本课选后者，miniharness 的目标形态是<strong>极简内核 + 高扩展性</strong>，直接对标开源项目 <a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">pi agent</a> 的理念——它的内核小到可以一口气读完，一切能力都是扩展。</p>
+        <p>miniharness 的内核只含五件事：<strong>agent loop、消息状态、LLMProvider 接口、工具注册、极简扩展 API</strong>——最后这个扩展 API 就是一个 <code>register(api)</code> 函数，暴露 tools / hooks / commands 三个注册口。更关键的是一条纪律：<strong>第 03 章之后内核冻结</strong>。此后每一章的新能力——记忆、上下文压缩、权限、subagent、MCP、评测——统统以扩展的形式实现，一行内核代码都不改。</p>
+        <p>这是刻意的教学设计，带来四个好处：</p>
+        <ul>
+          <li><strong>可读完，所以可信任</strong>——821 行内核（剔除注释与空行后约 550 行实际代码），你对系统的每一行都心中有数；</li>
+          <li><strong>可替换</strong>——模型是插件（Provider 接口），压缩策略是插件，权限策略也是插件，「Model 可替换、Harness 是重点」在架构层面得到印证；</li>
+          <li><strong>学到的是架构而非代码堆</strong>——「在不改内核的前提下扩展系统」是比「多写几个功能」值钱得多的能力；</li>
+          <li><strong>毕业即验证</strong>——毕业项目要求你自选第三个方向做成扩展包，做得出来，说明你学会的是扩展架构，而不是抄了一遍代码。</li>
+        </ul>
+
+        <h3>3.3 课程地图：四篇 13 章</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>篇章</th><th>章节</th><th>主题</th><th>本章产出</th><th>框架版本</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>基础篇</td><td>00 导论</td><td>Agent = Model + Harness、成品演示（内核 + 扩展形态）、环境准备</td><td>—</td><td>—</td></tr>
+              <tr><td>基础篇</td><td>01 与模型对话</td><td>Messages API、tool use 协议、手动执行一次工具调用</td><td>kernel：llm.ts Provider 接口（多模型适配，第一个扩展点）</td><td>v0.0</td></tr>
+              <tr><td>基础篇</td><td>02 最小 Agent Loop</td><td>循环原理：提议 → 执行 → 回填 → 再决策</td><td>kernel：agent.ts + 3 个基础工具（read_file / list_files / run_command，其中仅前两个只读）</td><td>v0.1</td></tr>
+              <tr><td>基础篇</td><td>03 工具系统与扩展机制</td><td>工具设计原则、极简扩展 API、<strong>内核冻结</strong></td><td>kernel：extensions.ts（register：tools/hooks/commands）；首个内置扩展包：edit_file / write_file</td><td>v0.2</td></tr>
+              <tr><td>进阶篇</td><td>04 System Prompt 与记忆</td><td>行为调教、对比实验</td><td>extensions/memory（AGENT.md 加载）、prompts</td><td>v0.3</td></tr>
+              <tr><td>进阶篇</td><td>05 上下文工程</td><td>token 管理、自动压缩、prompt caching</td><td>extensions/context（压缩策略可替换）</td><td>v0.4</td></tr>
+              <tr><td>进阶篇</td><td>06 权限与安全</td><td>确认机制、allowlist、提示注入防护</td><td>extensions/permissions（hook 扩展点的重量级应用）</td><td>v0.5</td></tr>
+              <tr><td>进阶篇</td><td>07 规划与 Subagent</td><td>todo 拆解、上下文隔离、编排模式</td><td>extensions/subagent、todo 工具</td><td>v0.6</td></tr>
+              <tr><td>进阶篇</td><td>08 MCP 与外部集成</td><td>标准协议、生态接入、自定义 hooks</td><td>extensions/mcp</td><td>v0.7</td></tr>
+              <tr><td>进阶篇</td><td>09 评测与可观测性</td><td>trace、评测集、评测驱动迭代</td><td>extensions/trace、evals/；评测达标 → <strong>基座发布 v1.0</strong></td><td>v1.0</td></tr>
+              <tr><td>高级篇</td><td>10 方向一：代码编程专精</td><td>通用基座 → 专业编程 Agent，与 Claude Code 逐项对照</td><td>directions/coding：代码工具包、验证循环 hook、项目记忆深化</td><td>基于 v1.0</td></tr>
+              <tr><td>高级篇</td><td>11 方向二：数据分析</td><td>通用基座 → 数据分析 Agent</td><td>directions/data-analysis：CSV/表格工具、沙箱代码执行、图表产出</td><td>基于 v1.0</td></tr>
+              <tr><td>收官</td><td>12 收官与毕业项目</td><td>对照 Claude Agent SDK / pi 逐模块比较；毕业项目：自选第三方向</td><td>文档与 CLI 打磨</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3.4 版本叙事：v0.0 → v1.0 → 方向包</h3>
+        <p>版本号的演进本身就是教材——每个版本号对应一个 Harness 子系统的诞生：</p>
+        <ul>
+          <li><strong>v0.0</strong>（ch01）：能对话——打通 Messages API 与多模型适配层；</li>
+          <li><strong>v0.1</strong>（ch02）：会循环——最小 agent loop 跑通，Agent 第一次「自己干活」；</li>
+          <li><strong>v0.2</strong>（ch03）：内核成型并<strong>冻结</strong>——扩展 API 就位；</li>
+          <li><strong>v0.3 ~ v0.7</strong>（ch04~08）：记忆、上下文、权限、subagent、MCP，五个子系统逐章以内置扩展的形式长出来；</li>
+          <li><strong>v1.0</strong>（ch09）：评测集成功率达标（≥ 80%）后，基座正式定版发布——没有 v0.8/v0.9，达标即 1.0；</li>
+          <li><strong>方向包</strong>（ch10~11）：基于 v1.0 基座演化出代码编程、数据分析两个方向产品，框架版本不再递增——因为改变的不是内核，而是「长在上面的东西」。</li>
+        </ul>
+
+        <h2 id="sec-preview">4. 成品形态预览</h2>
+        <p>本章没有代码快照，但可以先看看终点长什么样。学完全部 13 章后，你的 <code>code/final/</code> 目录大致是这个形状：</p>
+        <figure class="code-block" data-lang="text">
+          <figcaption class="code-head">
+            <span class="code-file">code/final/（目标形态示意）</span>
+            <span class="code-lang">text</span>
+          </figcaption>
+          <pre><code>code/final/
+├── kernel/                # 极简内核（821 行，剔除注释与空行约 550 行，ch03 后冻结）
+│   ├── agent.ts           # agent loop 与消息状态
+│   ├── llm.ts             # LLMProvider 接口：多模型适配层
+│   ├── tools.ts           # 工具注册表（内置 3 个基础工具）
+│   └── extensions.ts      # 扩展 API：register(api) → tools / hooks / commands
+├── extensions/            # 内置扩展：一章一个 Harness 子系统
+│   ├── file-tools/        # edit_file / write_file（ch03，首个扩展包）
+│   ├── memory/            # 项目记忆：AGENT.md 加载（ch04）
+│   ├── context/           # 上下文压缩，策略可替换（ch05）
+│   ├── permissions/       # 权限确认与 allowlist（ch06）
+│   ├── subagent/          # 子任务隔离与编排（ch07）
+│   ├── mcp/               # MCP 外部集成（ch08）
+│   └── trace/             # 运行轨迹与可观测性（ch09）
+├── directions/            # 方向包：基于 v1.0 基座（高级篇）
+│   ├── coding/            # 方向一：代码编程专精（ch10）
+│   └── data-analysis/     # 方向二：数据分析（ch11）
+├── evals/                 # 评测集与跑分器（ch09）
+│   └── run.ts
+└── README.md</code></pre>
+        </figure>
+        <div class="callout callout-info">
+          <p class="callout-title">这是目标形态示意</p>
+          <p>具体文件与目录命名以各章代码快照为准。留意这个结构与第 2 节架构图的对应关系：<code>kernel/</code> 是图中 Harness 的骨架，<code>extensions/</code> 是逐章长出的器官，<code>directions/</code> 是最终的两个「产品化变身」。</p>
+        </div>
+        <p>成品干起活来是这样的——一条真实任务从接收到完成的完整过程，记忆、权限、工具调用悉数登场：</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="terminal-title">bash — miniharness v1.0（示意）</span>
+          </div>
+          <pre class="terminal-body"><span class="t-prompt">$</span> <span class="t-cmd">npx miniharness "给这个项目补上缺失的单元测试，并跑通"</span>
+<span class="t-dim">[memory]     已加载项目记忆 AGENT.md（2 条约定）</span>
+<span class="t-dim">[tool_use]   read_file { path: "src/utils.ts" }</span>
+<span class="t-dim">[tool_use]   write_file { path: "src/utils.test.ts" }</span>
+<span class="t-dim">[permission] write_file 将创建 src/utils.test.ts —— 允许？(y/N)</span> <span class="t-cmd">y</span>
+<span class="t-dim">[tool_use]   run_command { command: "npx vitest run" }</span>
+<span class="t-ok">✓ 4 个测试全部通过</span>
+<span class="t-ok">✔ 任务完成（6 轮 · 11,842 tokens）</span></pre>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">示意效果，随课程逐章实现</p>
+          <p>上面的运行记录是成品形态的示意，其中每一行输出对应的能力都将在后续章节逐一实现：<code>[tool_use]</code> 来自 ch02 的循环，<code>write_file</code> 来自 ch03 的首个扩展包，<code>[memory]</code> 来自 ch04，<code>[permission]</code> 来自 ch06。命令与真实输出以各章快照的运行记录为准。</p>
+        </div>
+
+        <h2 id="sec-env">5. 环境准备</h2>
+
+        <h3>5.1 Node.js 20+</h3>
+        <p>本课代码为 TypeScript，运行在 Node.js 上，要求 <strong>Node.js 20 或更高版本</strong>——20+ 自带原生 <code>fetch</code> 与成熟的 ES 模块支持，全课零构建、用 <code>npx tsx</code> 直接运行。安装途径任选其一：</p>
+        <ul>
+          <li>官网 <code>nodejs.org</code> 下载 LTS 安装包（最省事）；</li>
+          <li>版本管理器：macOS / Linux 用 <code>nvm</code> 或 <code>fnm</code>，Windows 用 <code>nvm-windows</code> 或 <code>fnm</code>（推荐——以后免不了要多版本共存）。</li>
+        </ul>
+        <p>安装后验证。macOS / Linux（bash 或 zsh）：</p>
+        <figure class="code-block" data-lang="bash">
+          <figcaption class="code-head">
+            <span class="code-file">bash</span>
+            <span class="code-lang">bash</span>
+          </figcaption>
+          <pre><code>node --version    # 期望输出 v20.x.x 或更高
+npm --version     # 有输出即可</code></pre>
+        </figure>
+        <p>Windows（PowerShell，命令相同，写在这里是为了确认它在你的 PowerShell 里同样能跑）：</p>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code>node --version    # 期望输出 v20.x.x 或更高
+npm --version</code></pre>
+        </figure>
+        <p>Windows 用户建议使用 Windows Terminal + PowerShell 组合；本课所有命令都会给出 bash 与 PowerShell 双写法。</p>
+
+        <h3>5.2 编辑器</h3>
+        <p>推荐 <strong>VS Code</strong>——免费，TypeScript 智能提示开箱即用，不需要装任何额外插件。当然，任何你顺手的编辑器都可以，本课不依赖特定 IDE 功能。</p>
+
+        <h3>5.3 API key：两条路线</h3>
+        <p>从第 01 章起，你需要一个大模型 API key。得益于多模型适配层设计（内部以 Anthropic Messages API 语义为标准，<code>llm.ts</code> 兼容 OpenAI 格式端点），两条路线任选其一即可，全课通用：</p>
+        <p><strong>路线 A：Anthropic 官方。</strong>在 Anthropic 控制台（<code>platform.claude.com</code>）注册并创建 API key，模型如 <code>claude-opus-4-8</code>（旗舰）或 <code>claude-haiku-4-5</code>（低价），可用模型与价格以官方 Models 文档为准。注意需要国际支付方式。</p>
+        <p><strong>路线 B：OpenAI 兼容端点（国产模型）。</strong>以下平台均提供 OpenAI 格式的 chat 接口，注册即可创建 key，多数有赠送额度：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>平台</th><th>开放平台入口</th><th>典型端点（Base URL）</th><th>典型模型</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>DeepSeek</td><td><code>platform.deepseek.com</code></td><td><code>https://api.deepseek.com</code></td><td><code>deepseek-chat</code></td></tr>
+              <tr><td>GLM（智谱）</td><td><code>open.bigmodel.cn</code></td><td><code>https://open.bigmodel.cn/api/paas/v4</code></td><td><code>glm-4</code> 系列</td></tr>
+              <tr><td>Qwen（阿里云百炼）</td><td><code>bailian.console.aliyun.com</code></td><td><code>https://dashscope.aliyuncs.com/compatible-mode/v1</code></td><td><code>qwen-plus</code> 系列</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout callout-tip">
+          <p>具体模型名与端点以各平台官方文档为准（平台迭代很快，本表只保证「量级正确」）。拿到 key 后先设成环境变量，<strong>不要写进代码</strong>——bash：<code>export DEEPSEEK_API_KEY="sk-..."</code>；PowerShell：<code>$env:DEEPSEEK_API_KEY = "sk-..."</code>（当前窗口有效），或 <code>setx DEEPSEEK_API_KEY "sk-..."</code>（永久，新开终端生效）。Anthropic key 对应的变量名是 <code>ANTHROPIC_API_KEY</code>。</p>
+        </div>
+
+        <h3>5.4 全课 API 费用预估</h3>
+        <p>先说结论：<strong>这门课花不了多少钱</strong>。学习过程的调用以短对话和小任务为主，最大的单项开销是 ch09 的全量评测跑分（评测章会单独给出预估，并默认推荐低价模型）。按 2026 年年中各平台挂牌价估算的量级如下：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>方案</th><th>全课费用量级</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>国产低价模型（DeepSeek / GLM / Qwen）</td><td>约 ¥20 ~ ¥100</td><td>覆盖全部章节调试、练习与评测跑分；多数平台的赠送额度就能撑过基础篇</td></tr>
+              <tr><td>Anthropic 中低档（Haiku / Sonnet）</td><td>约 $5 ~ $30</td><td>体验与教学主线（Messages API）零适配成本</td></tr>
+              <tr><td>Anthropic 旗舰（Opus 档）</td><td>约 $30 ~ $100</td><td>全程旗舰没有必要；建议只在关键章节（如 ch09 评测对比）体验</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>以上是量级估计，实际花费随各平台价格调整与你的调试习惯浮动（反复重跑长任务是最主要的放大器）。省钱心法：日常调试用低价模型，想对比效果时再切换旗舰——反正 Model 是可替换的，这正是本课架构给你的自由。</p>
+
+        <h3>5.5 先修要求</h3>
+        <ul>
+          <li><strong>一年以上编程经验</strong>——写过真实的程序，不限语言；</li>
+          <li><strong>JS 基础</strong>——变量、函数、数组与对象、Promise、async/await、ES 模块（<code>import</code>/<code>export</code>）；</li>
+          <li><strong>命令行基础</strong>——会 <code>cd</code> 进目录、运行脚本、用 npm 装包；</li>
+          <li><strong>零 AI 背景即可</strong>——不需要机器学习知识，不需要数学，所有 LLM 相关概念课程内讲清；</li>
+          <li><strong>TypeScript 只需能读懂类型标注</strong>——不会 TS 也没关系，文末附录「TS 速览」十分钟补齐本课所需的最小集。</li>
+        </ul>
+
+        <h3>5.6 你适不适合这门课：60 秒自查</h3>
+        <p>逐条过一遍，看看能点头几条：</p>
+        <ul>
+          <li>我写过至少一年代码，能独立完成一个小工具或小项目；</li>
+          <li>给我一段带 async/await 的 JS 代码，我能读懂它的执行顺序；</li>
+          <li>我能在终端里进入目录、运行脚本、安装 npm 包，遇到报错会先读报错信息；</li>
+          <li>我愿意为 API 调用支付几十元人民币量级的费用；</li>
+          <li>比起「复制一段能跑的代码」，我更想知道 Agent <em>为什么</em>这样设计。</li>
+        </ul>
+        <div class="callout callout-info">
+          <p class="callout-title">自查结果怎么看</p>
+          <p>五条全点头：直接开始，这门课就是为你写的。只在 async/await 那条犹豫：先花一两天补 JS 异步编程（MDN 的异步 JavaScript 教程足够），再回来不迟。完全没写过代码：这门课暂时不适合你——它面向的是「会编程、想搞懂 Agent」的开发者，而不是编程入门读者。</p>
+        </div>
+
+        <h2 id="sec-practice">6. 动手练习</h2>
+        <p>两道练习，做完即达成本章的「环境就绪」验收标准。</p>
+
+        <details class="exercise">
+          <summary>练习 0-1：安装 Node.js 20+ 并跑通版本检查</summary>
+          <div class="exercise-body">
+            <p>在你的机器上安装 Node.js 20 或更高版本，并在终端里跑通 <code>node --version</code> 与 <code>npm --version</code>。如果机器上已有低于 20 的旧版本，请升级或用版本管理器切换。</p>
+            <details class="answer">
+              <summary>查看参考答案</summary>
+              <div class="answer-body">
+                <p>最省事：去 <code>nodejs.org</code> 下载当前 LTS 安装包，一路下一步。更推荐版本管理器（以后切版本方便）：</p>
+                <figure class="code-block" data-lang="bash">
+                  <figcaption class="code-head">
+                    <span class="code-file">bash（macOS / Linux，以 nvm 为例）</span>
+                    <span class="code-lang">bash</span>
+                  </figcaption>
+                  <pre><code>nvm install --lts
+nvm use --lts
+node --version    # v20+ 即通过</code></pre>
+                </figure>
+                <figure class="code-block" data-lang="powershell">
+                  <figcaption class="code-head">
+                    <span class="code-file">PowerShell（Windows，以 fnm 为例）</span>
+                    <span class="code-lang">powershell</span>
+                  </figcaption>
+                  <pre><code>winget install Schniz.fnm
+fnm install --lts
+fnm use lts-latest
+node --version    # v20+ 即通过</code></pre>
+                </figure>
+                <p>如果 <code>node --version</code> 输出的还是旧版本，通常是 PATH 里残留了旧安装——重开一个终端窗口再试；仍不行就卸载旧版后重装。</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details class="exercise">
+          <summary>练习 0-2：申请任一平台的 API key，用 curl 或 PowerShell 发出第一个 chat 请求</summary>
+          <div class="exercise-body">
+            <p>在 5.3 节的任一平台注册并创建 API key，把 key 设为环境变量，然后不写任何代码、直接用命令行发一次最简单的 chat 请求。收到包含模型回复文本的 JSON，即为成功。</p>
+            <details class="answer">
+              <summary>查看参考答案（双端点示例）</summary>
+              <div class="answer-body">
+                <p><strong>路线 A：Anthropic Messages API</strong>（注意它的鉴权头是 <code>x-api-key</code>，且必须带 <code>anthropic-version</code>）：</p>
+                <figure class="code-block" data-lang="bash">
+                  <figcaption class="code-head">
+                    <span class="code-file">bash — Anthropic</span>
+                    <span class="code-lang">bash</span>
+                  </figcaption>
+                  <pre><code>curl https://api.anthropic.com/v1/messages \
+  -H "content-type: application/json" \
+  -H "x-api-key: $ANTHROPIC_API_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{
+    "model": "claude-haiku-4-5",
+    "max_tokens": 100,
+    "messages": [{"role": "user", "content": "用一句话说明什么是 Harness"}]
+  }'</code></pre>
+                </figure>
+                <p>Windows 下请注意：PowerShell 里的 <code>curl</code> 只是 <code>Invoke-WebRequest</code> 的别名，不能照抄上面 bash 的反斜杠续行写法；用原生 <code>Invoke-RestMethod</code> 发出等价请求即可：</p>
+                <figure class="code-block" data-lang="powershell">
+                  <figcaption class="code-head">
+                    <span class="code-file">PowerShell — Anthropic（示例）</span>
+                    <span class="code-lang">powershell</span>
+                  </figcaption>
+                  <pre><code>$body = @{
+  model      = "claude-haiku-4-5"
+  max_tokens = 100
+  messages   = @(@{ role = "user"; content = "用一句话说明什么是 Harness" })
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod -Uri "https://api.anthropic.com/v1/messages" `
+  -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Headers @{ "x-api-key" = $env:ANTHROPIC_API_KEY; "anthropic-version" = "2023-06-01" } `
+  -Body $body</code></pre>
+                </figure>
+                <p><strong>路线 B：OpenAI 兼容端点</strong>（以 DeepSeek 为例，鉴权头是 <code>Authorization: Bearer</code>）：</p>
+                <figure class="code-block" data-lang="bash">
+                  <figcaption class="code-head">
+                    <span class="code-file">bash — DeepSeek（OpenAI 兼容）</span>
+                    <span class="code-lang">bash</span>
+                  </figcaption>
+                  <pre><code>curl https://api.deepseek.com/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
+  -d '{
+    "model": "deepseek-chat",
+    "messages": [{"role": "user", "content": "用一句话说明什么是 Harness"}]
+  }'</code></pre>
+                </figure>
+                <p>Windows 用户用 PowerShell 原生命令（同样以 DeepSeek 为例，换 GLM / Qwen 只需替换 Uri 与 model）：</p>
+                <figure class="code-block" data-lang="powershell">
+                  <figcaption class="code-head">
+                    <span class="code-file">PowerShell — DeepSeek（OpenAI 兼容）</span>
+                    <span class="code-lang">powershell</span>
+                  </figcaption>
+                  <pre><code>$body = @{
+  model    = "deepseek-chat"
+  messages = @(@{ role = "user"; content = "用一句话说明什么是 Harness" })
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod -Uri "https://api.deepseek.com/chat/completions" `
+  -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Headers @{ Authorization = "Bearer $env:DEEPSEEK_API_KEY" } `
+  -Body $body</code></pre>
+                </figure>
+                <p>成功的标志：返回的 JSON 里能找到模型的回复文本（Anthropic 在 <code>content[0].text</code>，OpenAI 兼容端点在 <code>choices[0].message.content</code>）。顺便留意：两家的请求头、鉴权方式、响应结构都不一样——这正是第 01 章 <code>llm.ts</code> 适配层要抹平的差异。</p>
+                <p>调试小贴士：用 PowerShell 调 API 时，先 <code>$resp = Invoke-RestMethod ...</code> 把响应接住，再 <code>$resp.choices[0].message.content</code> 取回答——直接执行 <code>Invoke-RestMethod</code> 会把结果打印到屏幕、不留存，随后取字段会报 <code>Cannot index into a null array</code>，让人误以为没拿到内容。（显示为空、中文乱码等更多 PowerShell 调 API 的坑，见下文「常见坑」坑 5。）</p>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <h2 id="sec-pitfalls">7. 常见坑</h2>
+
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 1：Node 版本过旧</p>
+          <p>症状：运行代码时报 <code>fetch is not defined</code>，或对新语法报 <code>SyntaxError: Unexpected token</code>。原因几乎总是 Node 低于 20。先 <code>node --version</code> 自查；升级后仍显示旧版本，多半是 PATH 里有多个 Node 安装在打架——用 nvm / fnm 统一管理，重开终端再验证。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 2：npm 装包慢或超时</p>
+          <p>症状：<code>npm install</code> 长时间卡住，报 <code>ETIMEDOUT</code> / <code>ECONNRESET</code>。国内网络环境下可切换 registry 镜像：<code>npm config set registry https://registry.npmmirror.com</code>；用 <code>npm config get registry</code> 查看当前源；需要恢复官方源时执行 <code>npm config set registry https://registry.npmjs.org</code>。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 3：API key 泄露</p>
+          <p>key 就是钱包。三条铁律：<strong>不要把 key 写死在代码里；不要提交进 git</strong>（用环境变量或 <code>.env</code> 文件，并把 <code>.env</code> 写进 <code>.gitignore</code>）；<strong>一旦泄露立即到平台控制台吊销并重建</strong>。公开仓库里的 key 会在几分钟内被爬虫扫到并盗刷——这不是吓唬人，是常态。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 4：Windows 终端中文乱码</p>
+          <p>症状：命令输出里的中文变成问号或乱码。CMD 下先执行 <code>chcp 65001</code> 把代码页切到 UTF-8；更彻底的办法是改用 Windows Terminal + PowerShell 7（默认 UTF-8），或直接在 VS Code 集成终端里工作。写文件时也请统一 UTF-8 编码，否则模型收到的就是乱码。</p>
+        </div>
+        <div class="callout callout-warn">
+          <p class="callout-title">坑 5：PowerShell 调用 API，请求成功却看不到回答</p>
+          <p>用练习 0-2 里的 <code>Invoke-RestMethod</code> 写法调 API 时，最容易撞上下面三件事。共同点是：请求其实都成功了，问题出在「怎么接住、怎么读返回内容」这一环。</p>
+          <ol>
+            <li><strong>看似「没有返回内容」，其实是显示层的错觉。</strong><code>Invoke-RestMethod</code> 会把返回的 JSON 解析成嵌套的 PowerShell 对象，而控制台默认只内联展开有限的几层——于是 <code>choices</code> 里的 <code>message</code> 显示为空白，让人误以为请求失败。实际上只要 <code>finish_reason</code> 是 <code>stop</code>、<code>usage</code> 里有 token 计数，就说明模型已经完整作答。取出回答文本用 <code>$resp.choices[0].message.content</code>；想看完整结构用 <code>$resp | ConvertTo-Json -Depth 10</code>。</li>
+            <li><strong>报错 <code>Cannot index into a null array</code>，是因为响应没被接住。</strong>直接执行 <code>Invoke-RestMethod ...</code> 只会把结果打印到屏幕、不留存，<code>$resp</code> 仍是空的，随后取字段就会报这个错。PowerShell 没有「找回上一条输出」的机制，必须先赋值再取字段（见下方代码）。养成「调 API 先 <code>$resp =</code> 赋值」的习惯。</li>
+            <li><strong>回答是中文却显示成乱码（形如 <code>ä¸­æ</code> 之类；若经二次转码则形如 <code>Ã¤Â¸Â</code>）。</strong>这一条不一定会遇到，但值得提前知道：Windows PowerShell 5.1 在响应头未声明 charset 时，可能按 ISO-8859-1 解码响应体，中文因此错乱。若出现这种乱码，改用 PowerShell 7（<code>pwsh</code>，默认按 UTF-8 解码）或 <code>curl.exe</code>（注意是 <code>curl.exe</code>，不是 PowerShell 里作为 <code>Invoke-WebRequest</code> 别名的 <code>curl</code>）——后者把响应原始字节（UTF-8）原样输出到 stdout、绕开了 <code>Invoke-RestMethod</code> 那一步 ISO-8859-1 误解码，最终显示是否正确仍取决于终端代码页（即坑 4）。<strong>这和坑 4 是两回事</strong>：坑 4 是终端输出代码页的问题（<code>chcp 65001</code> 修的是命令行「显示」这一层），这里则是 HTTP 响应体的解码问题（发生在 <code>Invoke-RestMethod</code> 拿到字节、转成字符串那一步）——机制不同，解法也不同，别把两者搞混。</li>
+          </ol>
+        </div>
+        <figure class="code-block" data-lang="powershell">
+          <figcaption class="code-head">
+            <span class="code-file">PowerShell — 先赋值接住响应，再取 content</span>
+            <span class="code-lang">powershell</span>
+          </figcaption>
+          <pre><code># 关键：先用 $resp = 接住响应（直接执行 Invoke-RestMethod 只会打印、不留存）
+$resp = Invoke-RestMethod -Uri "https://api.deepseek.com/chat/completions" `
+  -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Headers @{ Authorization = "Bearer $env:DEEPSEEK_API_KEY" } `
+  -Body $body
+
+$resp.choices[0].message.content        # 取出模型回答的纯文本</code></pre>
+        </figure>
+
+        <h2 id="sec-quiz">8. 自测与延伸阅读</h2>
+
+        <h3>8.1 自测</h3>
+        <div class="quiz" data-quiz data-explain="模型没有手脚，唯一的能力是输出文本。tool_use 只是它输出的一段结构化「调用请求」，解析与执行全部由 Harness 完成。">
+          <p class="quiz-q">1. 在一次 tool_use 工具调用中，模型实际做了什么？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 模型通过内置的文件系统权限直接读取了文件</button></li>
+            <li><button type="button" class="quiz-option">B. 模型厂商的服务器替你执行了工具，再把结果直接返回</button></li>
+            <li><button type="button" class="quiz-option" data-correct>C. 模型只输出了一段「请调用某工具」的结构化文本，执行由 Harness 完成</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="「决定调用哪个工具」和「生成回复」都是模型的决策与输出；真正执行工具、回填结果并控制循环，是 Harness 的职责。模型提议，Harness 执行。">
+          <p class="quiz-q">2. 以下哪项职责属于 Harness，而不是 Model？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option" data-correct>A. 真正执行工具，并把结果回填进对话历史</button></li>
+            <li><button type="button" class="quiz-option">B. 决定下一步「想」调用哪个工具</button></li>
+            <li><button type="button" class="quiz-option">C. 生成自然语言回复文本</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+        <div class="quiz" data-quiz data-explain="miniharness 采用「极简内核 + 高扩展」：ch03 内核冻结后，记忆、权限、MCP 等一切新能力都通过 register(api) 以扩展形式注册，一行内核代码都不改。">
+          <p class="quiz-q">3. 第 03 章内核冻结之后，miniharness 的新能力（如权限、MCP）通过什么方式加入？</p>
+          <ol class="quiz-options">
+            <li><button type="button" class="quiz-option">A. 直接修改内核源码，往里加功能</button></li>
+            <li><button type="button" class="quiz-option" data-correct>B. 通过扩展 API register(api)，以扩展（extension）的形式注册</button></li>
+            <li><button type="button" class="quiz-option">C. 等待 v2.0 重写整个内核</button></li>
+          </ol>
+          <p class="quiz-feedback" hidden></p>
+        </div>
+
+        <h3>8.2 验收清单</h3>
+        <ul class="checklist" data-checklist>
+          <li><label><input type="checkbox"> <span>能向别人讲清 Agent = Model + Harness，并说出 Harness 至少三个组成部分</span></label></li>
+          <li><label><input type="checkbox"> <span>node --version 在我的机器上输出 v20 或更高</span></label></li>
+          <li><label><input type="checkbox"> <span>已拿到至少一个平台的 API key，并用命令行成功收到一次 chat 回复</span></label></li>
+          <li><label><input type="checkbox"> <span>能说出四篇 13 章的大致路线，以及「内核在 ch03 冻结」意味着什么</span></label></li>
+          <li><label><input type="checkbox"> <span>清楚 API key 绝不能写死在代码里或提交进 git</span></label></li>
+        </ul>
+
+        <h3>8.3 延伸阅读</h3>
+        <ul>
+          <li><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic《Building Effective Agents》</a> —— 什么时候该用固定流程（workflow）、什么时候才真的需要 Agent；也是「从直接调用 API 开始、少用框架」这一立场的出处。</li>
+          <li><a href="https://mariozechner.at/posts/2025-11-30-pi-coding-agent/" target="_blank" rel="noopener">pi 作者 Mario Zechner 的设计复盘</a> —— miniharness 对标的「极简内核 + 高扩展」理念从何而来，一手的取舍记录。</li>
+          <li><a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">pi 仓库</a> —— 一个真实生产可用的极简 Agent 框架，学完 ch03 后回来读它的内核会格外有共鸣。</li>
+          <li><a href="https://code.claude.com/docs/en/agent-sdk" target="_blank" rel="noopener">Claude Agent SDK 文档</a> —— 工业级 Harness 长什么样；收官章会拿 miniharness 与它逐模块对照。</li>
+        </ul>
+        <p><strong>下一章预告</strong>：第 01 章《与模型对话》——我们写下 miniharness 的第一行代码：打通 Anthropic Messages API 与 OpenAI 兼容端点的多模型适配层 <code>llm.ts</code>，完整拆解 tool use 协议，并<em>手动</em>扮演一次 Harness，替模型执行一个工具调用。体验过「人肉 Harness」的繁琐，你就会明白第 02 章的 agent loop 为什么非写不可。</p>
+        <p><em>进度说明：第 01 章《与模型对话》已就绪，可直接前往学习；第 02 章《最小 Agent Loop》同样自包含（所需的 <code>llm.ts</code> 已随其快照提供）。</em></p>
+
+        <h2 id="sec-appendix-ts">附录：TS 速览（十分钟够用版）</h2>
+        <p>本课的 TypeScript 用法极其克制——你只需要<strong>能读懂类型标注</strong>，不要求会写复杂类型。以下就是全课用到的最小集（async/await 假定你已掌握，不在此列）：</p>
+        <details class="collapse">
+          <summary>展开：本课用到的 TypeScript 最小集</summary>
+          <div class="collapse-body">
+            <figure class="code-block" data-lang="ts">
+              <figcaption class="code-head">
+                <span class="code-file">ts-cheatsheet.ts（阅读示例）</span>
+                <span class="code-lang">ts</span>
+              </figcaption>
+              <pre><code>// 1) 类型标注：冒号后面写类型，仅此而已
+const retries: number = 3;
+function greet(name: string): string {
+  return `你好，${name}`;
+}
+
+// 2) interface：描述一个对象长什么样
+interface ToolResult {
+  ok: boolean;
+  output: string;
+}
+
+// 3) 联合类型与字面量类型：用 | 列出「只能取这几个值」
+type Role = "user" | "assistant";
+interface Message {
+  role: Role;       // 只能是 "user" 或 "assistant"，写错编译器会报错
+  content: string;
+}
+
+// 4) 泛型：&lt;T&gt; 是「类型的占位符」——会读即可，本课几乎不需要你写
+function first&lt;T&gt;(items: T[]): T | undefined {
+  return items[0];
+}
+
+// 5) async/await：假定你已会，本课不再解释</code></pre>
+            </figure>
+            <ul>
+              <li><strong>类型标注</strong>是 TS 的全部日常：变量、参数、返回值后面跟一个 <code>: 类型</code>。删掉所有标注就是普通 JS。</li>
+              <li><strong>interface</strong> 给对象定形状。本课的 <code>Message</code>、<code>ToolResult</code> 等核心数据结构都用它描述——读懂 interface 就读懂了半个内核。</li>
+              <li><strong>联合类型 + 字面量类型</strong>（如 <code>"user" | "assistant"</code>）在本课出场率极高：消息角色、内容块类型都靠它约束，编译器替你挡住一整类拼写错误。</li>
+              <li><strong>泛型</strong>只需认得 <code>&lt;T&gt;</code> 是占位符：<code>T[]</code> 进、<code>T</code> 出。全课需要你读的泛型不超过一只手。</li>
+              <li><strong><code>Promise&lt;string&gt;</code></strong>即「resolve 出字符串的 Promise」——<code>async</code> 函数的返回类型都是这种形状，<code>await</code> 之后拿到的就是一个 <code>string</code>。</li>
+              <li><strong><code>Record&lt;string, unknown&gt;</code></strong>即「键为字符串、值类型未知的对象」——取值后需先判型（如用 <code>typeof</code> 收窄类型）再用。后续章节里模型传来的工具入参就用它描述：正因「值类型未知」，代码才被迫先校验再使用。</li>
+            </ul>
+            <div class="callout callout-tip">
+              <p>不用专门去学 TS 再回来。跟着 ch01 边写边熟悉，遇到看不懂的类型标注回这个附录对照即可——本课不使用装饰器、命名空间、复杂条件类型等任何进阶特性。</p>
+            </div>
+          </div>
+        </details>
+
+        <!-- ===== 上一章 / 下一章（空容器，JS 生成） ===== -->
+        <nav class="chapter-nav" data-chapter-nav></nav>
+
+        <footer class="site-footer">
+          <p>《从零构建 AI Agent——手写极简内核，长出你自己的 Agent 框架》</p>
+        </footer>
+
+      </article>
+    </div>
+  </main>
+
+  <!-- ===== 右侧页内 TOC（空容器，JS 从 h2 生成） ===== -->
+  <aside class="page-toc" data-page-toc aria-label="本页目录"></aside>
+
+  <script src="../assets/js/main.js"></script>
+  <script src="../assets/js/assistant.js"></script>
+</body>
+</html>

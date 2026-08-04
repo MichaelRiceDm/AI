@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>手绘草稿 · 我的房间</title>
+<style>
+  :root{--ink:#4a4238;--red:#d64541;--blue:#5dade2;--yellow:#f7dc6f}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#f7f3e8;color:var(--ink);font-family:"Comic Sans MS","Segoe Print","Microsoft YaHei",cursive;min-height:100vh;background-image:radial-gradient(rgba(120,110,80,.07) 1px,transparent 1px);background-size:4px 4px}
+  img.ico{width:100%;height:100%;object-fit:contain}
+  .wrap{max-width:900px;margin:0 auto;padding:34px 24px 56px;position:relative}
+
+  /* 唤醒：铅笔速写浮现 */
+  #wake{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#f7f3e8;transition:opacity .5s,visibility .5s}
+  #wake.off{opacity:0;visibility:hidden}
+  .wake-sketch{border:2.5px solid var(--ink);border-radius:8px 26px 10px 22px;padding:34px 46px;text-align:center;transform:rotate(-1.5deg);box-shadow:5px 6px 0 rgba(74,66,56,.75);background:#fffdf5;position:relative}
+  .wake-sketch::before{content:"✏️ 草图 01";position:absolute;top:-12px;left:18px;font-size:11px;color:var(--blue);font-weight:700;background:#f7f3e8;padding:0 8px}
+  .wake-sketch h1{font-size:32px;font-weight:800;transform:rotate(1deg)}
+  .wake-sketch h1 span{color:var(--red);text-decoration:underline wavy var(--blue) 2px}
+  .wake-sketch .date{margin-top:10px;font-size:12px;color:#8a7f6e;transform:rotate(-.6deg)}
+  #wakeBtn{margin-top:26px;background:#fffdf5;border:2px solid var(--ink);font-family:inherit;font-weight:800;font-size:14px;padding:11px 32px;cursor:pointer;border-radius:12px 16px 10px 14px;transform:rotate(1.2deg);box-shadow:3px 4px 0 var(--ink)}
+  #wakeBtn:hover{background:var(--yellow);transform:rotate(0)}
+
+  header{margin-bottom:22px}
+  .hello h1{font-size:28px;font-weight:800;transform:rotate(-.6deg)}
+  .hello h1 mark{background:var(--yellow);padding:0 6px}
+  .hello .sub{margin-top:6px;font-size:12px;color:#8a7f6e}
+  .resident{display:flex;align-items:center;gap:14px;margin-bottom:26px;background:#fffdf5;border:2px solid var(--ink);border-radius:6px 20px 8px 18px;padding:13px 16px;font-size:12.5px;transform:rotate(.3deg);box-shadow:4px 5px 0 rgba(74,66,56,.8)}
+  .resident .w-temp{font-size:21px;font-weight:800;color:var(--red)}
+  .resident .r-text{flex:1;text-align:right;color:#6f675a}
+  .resident .r-text b{color:var(--blue)}
+  .plugins{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:20px}
+  .tile{position:relative;background:#fffdf5;border:2px solid var(--ink);border-radius:6px 22px 8px 18px;padding:20px 12px 16px;text-align:center;cursor:pointer;transform:rotate(var(--r,0));box-shadow:4px 5px 0 rgba(74,66,56,.8);transition:all .15s}
+  .tile:nth-child(odd){--r:-.5deg}.tile:nth-child(even){--r:.5deg}
+  .tile:hover{transform:rotate(0) scale(1.02)}
+  .tile::before{content:"◎";position:absolute;top:-11px;left:16px;font-size:18px;color:var(--blue);background:#f7f3e8;padding:0 5px}
+  .tile .ic{width:40px;height:40px;margin:0 auto 10px}
+  .tile .t-name{font-size:14.5px;font-weight:800}
+  .tile .t-name mark{background:var(--yellow);padding:0 3px}
+  .tile .t-desc{margin-top:5px;font-size:10.5px;color:#8a7f6e}
+  .tile.no-sum .t-desc{display:none}
+  .sum-toggle{position:absolute;top:8px;right:8px;background:none;border:1.5px solid var(--red);color:var(--red);font-size:10px;font-weight:800;padding:2px 7px;cursor:pointer;opacity:0;transition:opacity .15s;font-family:inherit}
+  .tile:hover .sum-toggle{opacity:1}
+  .sum-toggle.off{text-decoration:line-through}
+  .page{display:none}.page.active{display:block;animation:fadeIn .25s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .page-head h2{font-size:22px;font-weight:800}
+  .back{background:#fffdf5;border:2px solid var(--ink);font-family:inherit;font-weight:800;font-size:12px;padding:8px 18px;cursor:pointer;border-radius:10px 14px 8px 12px;box-shadow:3px 3px 0 var(--ink)}
+  .back:hover{background:var(--yellow)}
+  .card{background:#fffdf5;border:2px solid var(--ink);border-radius:6px 20px 8px 18px;padding:18px;box-shadow:4px 5px 0 rgba(74,66,56,.8)}
+  .amount{font-size:34px;font-weight:800}
+  .amount small{font-size:12px;color:#8a7f6e;margin-left:8px}
+  .row{display:flex;justify-content:space-between;padding:10px 0;border-bottom:2px dashed #c9bda4;font-size:13px}
+  .row:last-child{border-bottom:none}
+  .section-title{font-size:11px;letter-spacing:2px;color:var(--red);font-weight:800;margin-bottom:9px}
+  .note{margin-top:13px;font-size:12px;color:#8a7f6e}
+  footer{margin-top:40px;text-align:center;font-size:12px;color:#8a7f6e;transform:rotate(-.4deg)}
+  footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="wake">
+    <div class="wake-sketch">
+      <h1>我的<span>房间</span></h1>
+      <div class="date" id="wakeDate"></div>
+      <br><button id="wakeBtn">翻开这一页 →</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <header><div><h1><mark id="g">早上好!</mark></h1><div class="sub" id="dl"></div></div></header>
+    <section class="resident"><span class="w-temp">26°</span><span>上海·多云</span><span class="r-text">记录第 <b>12</b> 天，画了 12 页草稿</span></section>
+    <section class="plugins" id="tiles"></section>
+    <footer>手绘草稿 · 主题 11 &nbsp;|&nbsp; <a href="index.html">← 返回总览</a></footer>
+  </div>
+
+  <section class="page" id="page-demo">
+    <div class="page-head"><h2 id="pTitle">记账</h2><button class="back" onclick="goHome()">← 返回</button></div>
+    <div class="card">
+      <div class="section-title">本月支出</div>
+      <div class="amount">¥2,340<small>↓8%</small></div>
+      <div class="row"><span>餐饮</span><b>¥823</b></div>
+      <div class="row"><span>交通</span><b>¥310</b></div>
+      <div class="row"><span>娱乐</span><b>¥486</b></div>
+      <div class="note">存钱罐又沉了一点。</div>
+    </div>
+  </section>
+</div>
+<script>
+const P=[{id:"ledger",n:"记账",i:"../../../Asset/openmoji/moneybag.svg",d:"¥2,340",s:false},{id:"fitness",n:"健身",i:"../../../Asset/openmoji/weightlifter.svg",d:"3/5",s:true},{id:"bar",n:"酒柜",i:"../../../Asset/openmoji/cocktail.svg",d:"3 杯",s:true},{id:"garden",n:"花园",i:"../../../Asset/openmoji/seedling.svg",d:"12 天",s:true},{id:"game",n:"独立游戏",i:"../../../Asset/openmoji/videogame.svg",d:"70%",s:true}];
+const tiles=document.getElementById("tiles");
+function render(){tiles.innerHTML=P.map(p=>`<div class="tile ${p.s?"":"no-sum"}" onclick="open('${p.id}')"><button class="sum-toggle ${p.s?"":"off"}" onclick="event.stopPropagation();p.s=!p.s;render()">摘</button><div class="ic"><img class="ico" src="${p.i}"></div><div class="t-name"><mark>${p.n}</mark></div><div class="t-desc">${p.d}</div></div>`).join("");}
+function open(id){const p=P.find(x=>x.id===id);document.getElementById("pTitle").textContent=p.n;document.getElementById("app").style.display="none";document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("page-demo").classList.add("active");window.scrollTo(0,0);}
+function goHome(){document.querySelectorAll(".page").forEach(s=>s.classList.remove("active"));document.getElementById("app").style.display="block";}
+document.getElementById("wakeBtn").onclick=()=>{document.getElementById("wake").classList.add("off");document.getElementById("app").style.opacity=0;document.getElementById("app").style.transition="opacity .5s";requestAnimationFrame(()=>document.getElementById("app").style.opacity=1);};
+const n=new Date();document.getElementById("g").textContent=(n.getHours()<12?"早上好":n.getHours()<18?"下午好":"晚上好")+"!";const wd="日一二三四五六"[n.getDay()];const line=(n.getMonth()+1)+"月"+n.getDate()+"日 · 周"+wd;document.getElementById("dl").textContent=line;document.getElementById("wakeDate").textContent=line;
+render();
+</script>
+</body>
+</html>
